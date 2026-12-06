@@ -1,0 +1,124 @@
+{
+  "name": "lityx",
+  "displayName": "Lityx Language Support",
+  "description": "Official Lityx (.lx) language support: C/Python-style syntax highlighting, custom .lx file icon, package path diagnostics, and LLVM compiler commands.",
+  "version": "2.0.0",
+  "publisher": "lityx-lang",
+  "license": "Apache-2.0",
+  "icon": "images/lityx-icon.png",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Themes",
+    "Snippets"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:lityx"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "lityx",
+        "aliases": ["Lityx", "lityx"],
+        "extensions": [".lx"],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/lityx-file.svg",
+          "dark": "./icons/lityx-file.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lityx",
+        "scopeName": "source.lityx",
+        "path": "./syntaxes/lityx.tmLanguage.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Lityx Obsidian",
+        "uiTheme": "vs-dark",
+        "path": "./themes/lityx-obsidian-theme.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "lityx-icons",
+        "label": "Lityx File Icons",
+        "path": "./icons/lityx-icon-theme.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "lityx",
+        "path": "./snippets/lityx.code-snippets"
+      }
+    ],
+    "commands": [
+      {
+        "command": "lityx.runFile",
+        "title": "Lityx: Run File (lityx run)"
+      },
+      {
+        "command": "lityx.buildFile",
+        "title": "Lityx: Build Native Binary (lityx build)"
+      },
+      {
+        "command": "lityx.checkFile",
+        "title": "Lityx: Check Syntax & Types (lityx check)"
+      },
+      {
+        "command": "lityx.emitIr",
+        "title": "Lityx: Emit LLVM IR (lityx emit-ir)"
+      },
+      {
+        "command": "lityx.showCommands",
+        "title": "Lityx: Show All Commands"
+      },
+      {
+        "command": "lityx.enableFileIcons",
+        "title": "Lityx: Enable .lx File Icons in Explorer"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceExtname == .lx",
+          "command": "lityx.runFile",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Lityx",
+      "properties": {
+        "lityx.compilerPath": {
+          "type": "string",
+          "default": "lityx",
+          "description": "Path to the lityx or lx compiler executable."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "workbench.iconTheme": "lityx-icons",
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": [
+              "keyword.control.directive.package.lityx",
+              "keyword.control.directive.import.lityx"
+            ],
+            "settings": {
+              "foreground": "#E06C75"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

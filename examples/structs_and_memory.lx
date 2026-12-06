@@ -1,0 +1,30 @@
+package structs_and_memory
+
+import std.io
+import std.mem
+
+public struct Vector3 {
+    x: f64
+    y: f64
+    z: f64
+}
+
+impl Vector3 {
+    public func dot(self: *Vector3, other: *Vector3) -> f64 {
+        return self.x * other.x + self.y * other.y + self.z * other.z
+    }
+}
+
+func main() -> i32 {
+    let a = Vector3 { x: 1.0, y: 2.0, z: 3.0 }
+    let b = Vector3 { x: 4.0, y: 5.0, z: 6.0 }
+    let d = a.dot(&b)
+    io.print_float(d)
+
+    unsafe {
+        let buf = mem.alloc(64)
+        defer mem.free(buf)
+        mem.zero(buf, 64)
+    }
+    return 0
+}

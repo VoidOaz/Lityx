@@ -1,0 +1,47 @@
+package hardware_monitor
+
+import std.io
+import std.hw
+import std.os
+
+println("=== Lityx Hardware & OS Telemetry ===")
+print("OS: ")
+println(os.name())
+print("Arch: ")
+println(os.arch())
+print("Hostname: ")
+println(os.hostname())
+
+print("CPU: ")
+println(hw.cpu_name())
+print("CPU Cores: ")
+io.print_int(hw.cpu_cores())
+print("CPU MHz: ")
+io.print_int(hw.cpu_freq_mhz())
+print("CPU Temp (C): ")
+io.print_float(hw.cpu_temp_c())
+
+print("RAM Total (MB): ")
+io.print_int(hw.ram_total_mb())
+print("RAM Used (MB): ")
+io.print_int(hw.ram_used_mb())
+print("RAM Free (MB): ")
+io.print_int(hw.ram_free_mb())
+
+print("Storage Model: ")
+println(hw.ssd_model())
+print("Storage Total (GB): ")
+io.print_float(hw.ssd_total_gb())
+print("Storage Free (GB): ")
+io.print_float(hw.ssd_free_gb())
+
+print("GPU: ")
+println(hw.gpu_name())
+print("GPU VRAM (MB): ")
+io.print_int(hw.gpu_vram_mb())
+print("Cooler Fan RPM: ")
+io.print_int(hw.cooler_fan_rpm())
+
+let uname_out = os.exec_output("uname -a")
+print("Shell Command Output: ")
+println(uname_out)

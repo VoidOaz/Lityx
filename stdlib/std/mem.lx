@@ -1,0 +1,33 @@
+package std.mem
+
+// Low-level memory management primitives
+
+extern "C" func lityx_rt_alloc(size: usize, align: usize) -> *mut u8
+extern "C" func lityx_rt_realloc(ptr: *mut u8, new_size: usize) -> *mut u8
+extern "C" func lityx_rt_free(ptr: *mut u8) -> void
+extern "C" func lityx_rt_memcpy(dst: *mut u8, src: *u8, len: usize) -> void
+extern "C" func lityx_rt_memzero(dst: *mut u8, len: usize) -> void
+
+public func alloc(bytes: usize) -> *mut u8 {
+    return lityx_rt_alloc(bytes, 16)
+}
+
+public func alloc_aligned(bytes: usize, align: usize) -> *mut u8 {
+    return lityx_rt_alloc(bytes, align)
+}
+
+public func realloc(ptr: *mut u8, new_bytes: usize) -> *mut u8 {
+    return lityx_rt_realloc(ptr, new_bytes)
+}
+
+public func free(ptr: *mut u8) -> void {
+    lityx_rt_free(ptr)
+}
+
+public func copy(dst: *mut u8, src: *u8, bytes: usize) -> void {
+    lityx_rt_memcpy(dst, src, bytes)
+}
+
+public func zero(dst: *mut u8, bytes: usize) -> void {
+    lityx_rt_memzero(dst, bytes)
+}

@@ -1,0 +1,5 @@
+package core.modules.test
+
+import std.io
+
+print("Hello, World!")

@@ -1,0 +1,44 @@
+package std.sys
+
+// Bare-metal CPU, x86 I/O port, and volatile MMIO primitives
+
+extern "C" func lityx_rt_rdtsc() -> u64
+extern "C" func lityx_rt_cpu_pause() -> void
+extern "C" func lityx_rt_volatile_read_u8(addr: usize) -> u8
+extern "C" func lityx_rt_volatile_write_u8(addr: usize, val: u8) -> void
+extern "C" func lityx_rt_volatile_read_u32(addr: usize) -> u32
+extern "C" func lityx_rt_volatile_write_u32(addr: usize, val: u32) -> void
+extern "C" func lityx_rt_volatile_read_u64(addr: usize) -> u64
+extern "C" func lityx_rt_volatile_write_u64(addr: usize, val: u64) -> void
+
+public func rdtsc() -> u64 {
+    return lityx_rt_rdtsc()
+}
+
+public func cpu_pause() -> void {
+    lityx_rt_cpu_pause()
+}
+
+public func volatile_read_u8(addr: usize) -> u8 {
+    return lityx_rt_volatile_read_u8(addr)
+}
+
+public func volatile_write_u8(addr: usize, val: u8) -> void {
+    lityx_rt_volatile_write_u8(addr, val)
+}
+
+public func volatile_read_u32(addr: usize) -> u32 {
+    return lityx_rt_volatile_read_u32(addr)
+}
+
+public func volatile_write_u32(addr: usize, val: u32) -> void {
+    lityx_rt_volatile_write_u32(addr, val)
+}
+
+public func volatile_read_u64(addr: usize) -> u64 {
+    return lityx_rt_volatile_read_u64(addr)
+}
+
+public func volatile_write_u64(addr: usize, val: u64) -> void {
+    lityx_rt_volatile_write_u64(addr, val)
+}

@@ -1,0 +1,8 @@
+[package]
+name = "lityx-lexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lityx-span = { path = "../lityx-span" }

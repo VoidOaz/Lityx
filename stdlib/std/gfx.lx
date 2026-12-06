@@ -1,0 +1,51 @@
+package std.gfx
+
+// Pixel-level 2D RGBA graphics canvas and native PNG encoder
+
+public struct Canvas {
+    id: u64
+    width: u32
+    height: u32
+}
+
+extern "C" func lityx_rt_gfx_create(width: u32, height: u32) -> u64
+extern "C" func lityx_rt_gfx_clear(id: u64, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_set_pixel(id: u64, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_fill_rect(id: u64, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_draw_line(id: u64, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_draw_circle(id: u64, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_save_png(id: u64, path_ptr: *u8, path_len: usize) -> bool
+extern "C" func lityx_rt_gfx_destroy(id: u64) -> void
+
+public func create(width: u32, height: u32) -> Canvas {
+    let cid = lityx_rt_gfx_create(width, height)
+    return Canvas { id: cid, width: width, height: height }
+}
+
+public func clear(c: Canvas, r: u8, g: u8, b: u8, a: u8) -> void {
+    lityx_rt_gfx_clear(c.id, r, g, b, a)
+}
+
+public func set_pixel(c: Canvas, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) -> void {
+    lityx_rt_gfx_set_pixel(c.id, x, y, r, g, b, a)
+}
+
+public func fill_rect(c: Canvas, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) -> void {
+    lityx_rt_gfx_fill_rect(c.id, x, y, w, h, r, g, b, a)
+}
+
+public func draw_line(c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a: u8) -> void {
+    lityx_rt_gfx_draw_line(c.id, x0, y0, x1, y1, r, g, b, a)
+}
+
+public func draw_circle(c: Canvas, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a: u8) -> void {
+    lityx_rt_gfx_draw_circle(c.id, cx, cy, radius, r, g, b, a)
+}
+
+public func save_png(c: Canvas, path: str) -> bool {
+    return lityx_rt_gfx_save_png(c.id, path.ptr, path.len)
+}
+
+public func destroy(c: Canvas) -> void {
+    lityx_rt_gfx_destroy(c.id)
+}

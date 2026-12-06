@@ -1,0 +1,41 @@
+package std.hw
+
+// Hardware & thermal telemetry: CPU, RAM, SSD, GPU, and Cooler/Fan sensors
+
+extern "C" func lityx_rt_hw_cpu_name() -> str
+extern "C" func lityx_rt_hw_cpu_cores() -> u32
+extern "C" func lityx_rt_hw_cpu_threads() -> u32
+extern "C" func lityx_rt_hw_cpu_arch() -> str
+extern "C" func lityx_rt_hw_cpu_freq_mhz() -> u64
+extern "C" func lityx_rt_hw_cpu_temp_c() -> f64
+extern "C" func lityx_rt_hw_ram_total_mb() -> u64
+extern "C" func lityx_rt_hw_ram_free_mb() -> u64
+extern "C" func lityx_rt_hw_ram_used_mb() -> u64
+extern "C" func lityx_rt_hw_ssd_model() -> str
+extern "C" func lityx_rt_hw_ssd_total_gb() -> f64
+extern "C" func lityx_rt_hw_ssd_free_gb() -> f64
+extern "C" func lityx_rt_hw_gpu_name() -> str
+extern "C" func lityx_rt_hw_gpu_vram_mb() -> u64
+extern "C" func lityx_rt_hw_gpu_temp_c() -> f64
+extern "C" func lityx_rt_hw_cooler_fan_rpm() -> u32
+
+public func cpu_name() -> str { return lityx_rt_hw_cpu_name() }
+public func cpu_cores() -> u32 { return lityx_rt_hw_cpu_cores() }
+public func cpu_threads() -> u32 { return lityx_rt_hw_cpu_threads() }
+public func cpu_arch() -> str { return lityx_rt_hw_cpu_arch() }
+public func cpu_freq_mhz() -> u64 { return lityx_rt_hw_cpu_freq_mhz() }
+public func cpu_temp_c() -> f64 { return lityx_rt_hw_cpu_temp_c() }
+
+public func ram_total_mb() -> u64 { return lityx_rt_hw_ram_total_mb() }
+public func ram_free_mb() -> u64 { return lityx_rt_hw_ram_free_mb() }
+public func ram_used_mb() -> u64 { return lityx_rt_hw_ram_used_mb() }
+
+public func ssd_model() -> str { return lityx_rt_hw_ssd_model() }
+public func ssd_total_gb() -> f64 { return lityx_rt_hw_ssd_total_gb() }
+public func ssd_free_gb() -> f64 { return lityx_rt_hw_ssd_free_gb() }
+
+public func gpu_name() -> str { return lityx_rt_hw_gpu_name() }
+public func gpu_vram_mb() -> u64 { return lityx_rt_hw_gpu_vram_mb() }
+public func gpu_temp_c() -> f64 { return lityx_rt_hw_gpu_temp_c() }
+
+public func cooler_fan_rpm() -> u32 { return lityx_rt_hw_cooler_fan_rpm() }

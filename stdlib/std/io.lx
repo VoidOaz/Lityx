@@ -1,0 +1,35 @@
+package std.io
+
+// Standard Input/Output primitives backed natively by lityx_rt
+
+extern "C" func lityx_rt_print_str(ptr: *u8, len: usize) -> void
+extern "C" func lityx_rt_println_str(ptr: *u8, len: usize) -> void
+extern "C" func lityx_rt_print_i64(val: i64) -> void
+extern "C" func lityx_rt_print_f64(val: f64) -> void
+extern "C" func lityx_rt_print_bool(val: bool) -> void
+extern "C" func lityx_rt_eprint_str(ptr: *u8, len: usize) -> void
+extern "C" func lityx_rt_flush_stdout() -> void
+
+public func print(text: str) -> void {
+    lityx_rt_print_str(text.ptr, text.len)
+}
+
+public func println(text: str) -> void {
+    lityx_rt_println_str(text.ptr, text.len)
+}
+
+public func eprint(text: str) -> void {
+    lityx_rt_eprint_str(text.ptr, text.len)
+}
+
+public func print_int(value: i64) -> void {
+    lityx_rt_print_i64(value)
+}
+
+public func print_float(value: f64) -> void {
+    lityx_rt_print_f64(value)
+}
+
+public func flush() -> void {
+    lityx_rt_flush_stdout()
+}

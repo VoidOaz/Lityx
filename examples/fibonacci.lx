@@ -1,0 +1,23 @@
+package fibonacci
+
+import std.io
+import std.time
+
+func fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+func main() -> i32 {
+    let start = time.now_ms()
+    let result = fib(25)
+    let elapsed = time.now_ms() - start
+
+    print("Fibonacci(25) = ")
+    io.print_int(result)
+    print("Elapsed (ms): ")
+    io.print_int(cast<i64>(elapsed))
+    return 0
+}

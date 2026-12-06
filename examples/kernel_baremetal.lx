@@ -1,0 +1,42 @@
+package kernel_baremetal
+
+import std.io
+import std.sys
+
+@packed
+struct IdtEntry {
+    offset_low: u16
+    selector: u16
+    ist: u8
+    type_attr: u8
+    offset_mid: u16
+    offset_high: u32
+    zero: u32
+}
+
+@packed
+union CpuFlags {
+    raw: u64
+    low32: u32
+    bytes: [8]u8
+}
+
+@section(".text.boot")
+func kernel_tick_probe() -> u64 {
+    let tsc = sys.rdtsc()
+    unsafe {
+        asm volatile {
+            "nop"
+            "pause"
+        }
+    }
+    return tsc
+}
+
+func main() -> i32 {
+    let t0 = kernel_tick_probe()
+    let t1 = sys.rdtsc()
+    print("Bare-metal TSC delta: ")
+    io.print_int(cast<i64>(t1 - t0))
+    return 0
+}

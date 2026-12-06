@@ -1,0 +1,110 @@
+{
+  "name": "Lityx Obsidian",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#1E1E1E",
+    "editor.foreground": "#D4D4D4",
+    "editorCursor.foreground": "#AEAFAD",
+    "editor.lineHighlightBackground": "#2A2D2E",
+    "editorLineNumber.foreground": "#858585",
+    "editorLineNumber.activeForeground": "#C6C6C6"
+  },
+  "tokenColors": [
+    {
+      "scope": [
+        "keyword.control.directive.package.lityx",
+        "keyword.control.directive.import.lityx"
+      ],
+      "settings": {
+        "foreground": "#E06C75"
+      }
+    },
+    {
+      "scope": [
+        "variable.other.namespace.lityx",
+        "variable.other.lityx"
+      ],
+      "settings": {
+        "foreground": "#9CDCFE"
+      }
+    },
+    {
+      "scope": [
+        "storage.type.lityx",
+        "storage.type.function.lityx",
+        "storage.type.primitive.lityx",
+        "storage.modifier.lityx",
+        "constant.language.lityx",
+        "variable.language.self.lityx"
+      ],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "scope": [
+        "keyword.control.lityx",
+        "keyword.operator.logical.lityx"
+      ],
+      "settings": {
+        "foreground": "#C586C0"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.type.class.lityx",
+        "entity.name.type.lityx"
+      ],
+      "settings": {
+        "foreground": "#4EC9B0"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.function.lityx",
+        "support.function.builtin.lityx"
+      ],
+      "settings": {
+        "foreground": "#DCDCAA"
+      }
+    },
+    {
+      "scope": [
+        "string.quoted.double.lityx",
+        "string.quoted.single.lityx"
+      ],
+      "settings": {
+        "foreground": "#CE9178"
+      }
+    },
+    {
+      "scope": [
+        "constant.character.escape.lityx"
+      ],
+      "settings": {
+        "foreground": "#D7BA7D"
+      }
+    },
+    {
+      "scope": [
+        "constant.numeric.integer.lityx",
+        "constant.numeric.float.lityx",
+        "constant.numeric.hex.lityx",
+        "constant.numeric.binary.lityx",
+        "constant.numeric.octal.lityx"
+      ],
+      "settings": {
+        "foreground": "#B5CEA8"
+      }
+    },
+    {
+      "scope": [
+        "comment.line.double-slash.lityx",
+        "comment.block.lityx"
+      ],
+      "settings": {
+        "foreground": "#6A9955"
+      }
+    }
+  ]
+}

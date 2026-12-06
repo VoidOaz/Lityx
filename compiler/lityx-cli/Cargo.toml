@@ -1,0 +1,21 @@
+[package]
+name = "lityx-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lityx"
+path = "src/bin/lityx.rs"
+
+[[bin]]
+name = "lx"
+path = "src/bin/lx.rs"
+
+[dependencies]
+lityx-span = { path = "../lityx-span" }
+lityx-lexer = { path = "../lityx-lexer" }
+lityx-ast = { path = "../lityx-ast" }
+lityx-parser = { path = "../lityx-parser" }
+lityx-sema = { path = "../lityx-sema" }
+lityx-codegen = { path = "../lityx-codegen" }

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="lxCrimson" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#DC2626" />
+    </linearGradient>
+    <linearGradient id="lxSteel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </linearGradient>
+  </defs>
+  <!-- Dark precision tile background -->
+  <rect x="6" y="6" width="116" height="116" rx="22" fill="#0B0E14" stroke="#1E293B" stroke-width="2" />
+  <!-- Geometric L monolith: chamfered vertical spine + horizontal base -->
+  <polygon points="28,26 44,26 44,86 78,86 72,100 28,100" fill="url(#lxCrimson)" />
+  <!-- Precision X intersecting blades with clean geometric notch -->
+  <polygon points="56,34 72,34 102,94 86,94" fill="url(#lxSteel)" />
+  <polygon points="86,34 102,34 72,94 56,94" fill="url(#lxCrimson)" opacity="0.92" />
+  <!-- Central diamond node at X intersection -->
+  <polygon points="79,56 86,64 79,72 72,64" fill="#0B0E14" />
+  <polygon points="79,59 83,64 79,69 75,64" fill="#F8FAFC" />
+</svg>

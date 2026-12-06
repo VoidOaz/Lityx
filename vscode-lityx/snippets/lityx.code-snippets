@@ -1,0 +1,22 @@
+{
+  "Package Header": {
+    "prefix": "pkg",
+    "body": ["package ${1:core.modules.main}", "", "import std.io", "", "$0"],
+    "description": "Create a Lityx file header with package and std.io import"
+  },
+  "Main Function": {
+    "prefix": "main",
+    "body": ["func main() -> i32 {", "\t$0", "\treturn 0", "}"],
+    "description": "Create a Lityx main entry function"
+  },
+  "Function": {
+    "prefix": "func",
+    "body": ["func ${1:name}(${2:param}: ${3:i64}) -> ${4:void} {", "\t$0", "}"],
+    "description": "Create a Lityx function"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": ["public struct ${1:Name} {", "\t${2:field}: ${3:i64}", "}"],
+    "description": "Create a Lityx struct"
+  }
+}

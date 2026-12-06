@@ -1,0 +1,6 @@
+{
+  "name": "Lityx",
+  "description": "Lityx — A low-level, English-based compiled programming language powered by Rust, C++, and LLVM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,38 @@
+package pixel_png
+
+import std.io
+import std.gfx
+
+func main() -> i32 {
+    let width = 128
+    let height = 128
+    let canvas = gfx.create(width, height)
+
+    // Clear background to deep obsidian
+    gfx.clear(canvas, 11, 14, 20, 255)
+
+    // Draw pixel-by-pixel gradient stripe
+    for y in 0..height {
+        for x in 0..width {
+            if x >= 16 and x < 112 and y >= 16 and y < 112 {
+                let r = (x * 2) % 255
+                let g = (y * 2) % 255
+                gfx.set_pixel(canvas, x, y, r, 40, g, 255)
+            }
+        }
+    }
+
+    // Draw geometric primitives on top
+    gfx.draw_circle(canvas, 64, 64, 28, 239, 68, 68, 255)
+    gfx.draw_line(canvas, 20, 20, 108, 108, 248, 250, 252, 255)
+
+    let ok = gfx.save_png(canvas, "/tmp/lityx_pixel_art.png")
+    gfx.destroy(canvas)
+
+    if ok {
+        println("PNG generated successfully at /tmp/lityx_pixel_art.png")
+        return 0
+    }
+    println("Failed to save PNG")
+    return 1
+}

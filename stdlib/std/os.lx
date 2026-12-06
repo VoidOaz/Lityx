@@ -1,0 +1,44 @@
+package std.os
+
+// Operating system process, shell command execution, and environment utilities
+
+extern "C" func lityx_rt_exit(code: i32) -> void
+extern "C" func lityx_rt_argc() -> i32
+extern "C" func lityx_rt_os_name() -> str
+extern "C" func lityx_rt_os_arch() -> str
+extern "C" func lityx_rt_os_hostname() -> str
+extern "C" func lityx_rt_os_exec(cmd_ptr: *u8, cmd_len: usize) -> i32
+extern "C" func lityx_rt_os_exec_output(cmd_ptr: *u8, cmd_len: usize) -> str
+extern "C" func lityx_rt_os_env_get(key_ptr: *u8, key_len: usize) -> str
+
+public func exit(code: i32) -> void {
+    lityx_rt_exit(code)
+}
+
+public func arg_count() -> i32 {
+    return lityx_rt_argc()
+}
+
+public func name() -> str {
+    return lityx_rt_os_name()
+}
+
+public func arch() -> str {
+    return lityx_rt_os_arch()
+}
+
+public func hostname() -> str {
+    return lityx_rt_os_hostname()
+}
+
+public func exec(cmd: str) -> i32 {
+    return lityx_rt_os_exec(cmd.ptr, cmd.len)
+}
+
+public func exec_output(cmd: str) -> str {
+    return lityx_rt_os_exec_output(cmd.ptr, cmd.len)
+}
+
+public func env_get(key: str) -> str {
+    return lityx_rt_os_env_get(key.ptr, key.len)
+}

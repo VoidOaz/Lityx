@@ -1,0 +1,190 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Lityx",
+  "scopeName": "source.lityx",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#package-declaration" },
+    { "include": "#import-declaration" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#numbers" },
+    { "include": "#function-definition" },
+    { "include": "#type-definition" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#builtins" },
+    { "include": "#function-call" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "attributes": {
+      "name": "meta.attribute.lityx",
+      "match": "@[A-Za-z_][A-Za-z0-9_]*",
+      "captures": {
+        "0": { "name": "storage.modifier.attribute.lityx" }
+      }
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.lityx",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.lityx",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            { "include": "#comments" }
+          ]
+        }
+      ]
+    },
+    "package-declaration": {
+      "match": "^\\s*(package)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+      "captures": {
+        "1": { "name": "keyword.control.directive.package.lityx" },
+        "2": { "name": "variable.other.namespace.lityx" }
+      }
+    },
+    "import-declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(import)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+          "captures": {
+            "1": { "name": "keyword.control.directive.import.lityx" },
+            "2": { "name": "variable.other.namespace.lityx" },
+            "3": { "name": "keyword.control.directive.import.lityx" },
+            "4": { "name": "variable.other.namespace.lityx" }
+          }
+        },
+        {
+          "match": "^\\s*(from)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\s+(import)\\s+(.+)$",
+          "captures": {
+            "1": { "name": "keyword.control.directive.import.lityx" },
+            "2": { "name": "variable.other.namespace.lityx" },
+            "3": { "name": "keyword.control.directive.import.lityx" },
+            "4": { "name": "variable.other.lityx" }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.lityx",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.lityx",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.lityx",
+      "match": "'(?:\\\\.|[^'\\\\])'"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.lityx",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.lityx",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.lityx",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.lityx",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.lityx",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "function-definition": {
+      "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.lityx" },
+        "2": { "name": "entity.name.function.lityx" }
+      }
+    },
+    "type-definition": {
+      "match": "\\b(struct|union|enum|impl|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.lityx" },
+        "2": { "name": "entity.name.type.class.lityx" }
+      }
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.directive.package.lityx",
+          "match": "\\b(package)\\b"
+        },
+        {
+          "name": "keyword.control.directive.import.lityx",
+          "match": "\\b(import|from|as)\\b"
+        },
+        {
+          "name": "storage.modifier.lityx",
+          "match": "\\b(public|export|extern|mut)\\b"
+        },
+        {
+          "name": "storage.type.lityx",
+          "match": "\\b(let|var|const|func|struct|union|enum|type|impl)\\b"
+        },
+        {
+          "name": "keyword.control.lityx",
+          "match": "\\b(if|else|while|for|in|loop|match|case|default|break|continue|return|defer|unsafe|asm|volatile)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.lityx",
+          "match": "\\b(and|or|not|sizeof|alignof|cast|new|delete)\\b"
+        },
+        {
+          "name": "constant.language.lityx",
+          "match": "\\b(true|false|null)\\b"
+        },
+        {
+          "name": "variable.language.self.lityx",
+          "match": "\\b(self)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.lityx",
+          "match": "\\b(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|byte|f32|f64|bool|char|str|void)\\b"
+        },
+        {
+          "name": "entity.name.type.lityx",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "name": "support.function.builtin.lityx",
+      "match": "\\b(print|println|eprint|print_int|print_float|flush)\\b"
+    },
+    "function-call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": { "name": "entity.name.function.lityx" }
+      }
+    },
+    "operators": {
+      "name": "keyword.operator.lityx",
+      "match": "(->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|<<|>>|&&|\\|\\||[+\\-*/%=<>!&|^~])"
+    }
+  }
+}

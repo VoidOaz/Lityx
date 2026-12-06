@@ -1,0 +1,38 @@
+package std.time
+
+// High-resolution monotonic clock and timing utilities
+
+extern "C" func lityx_rt_now_ns() -> u64
+extern "C" func lityx_rt_now_ms() -> u64
+extern "C" func lityx_rt_sleep_ms(ms: u64) -> void
+
+public struct Instant {
+    nanos: u64
+}
+
+public func now_ns() -> u64 {
+    return lityx_rt_now_ns()
+}
+
+public func now_ms() -> u64 {
+    return lityx_rt_now_ms()
+}
+
+public func sleep_ms(ms: u64) -> void {
+    lityx_rt_sleep_ms(ms)
+}
+
+impl Instant {
+    public func now() -> Instant {
+        return Instant { nanos: lityx_rt_now_ns() }
+    }
+
+    public func elapsed_ns(self: *Instant) -> u64 {
+        return lityx_rt_now_ns() - self.nanos
+    }
+
+    public func elapsed_ms(self: *Instant) -> f64 {
+        let diff = lityx_rt_now_ns() - self.nanos
+        return cast<f64>(diff) / 1000000.0
+    }
+}
