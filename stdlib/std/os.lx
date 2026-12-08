@@ -4,6 +4,7 @@ package std.os
 
 extern "C" func lityx_rt_exit(code: i32) -> void
 extern "C" func lityx_rt_argc() -> i32
+extern "C" func lityx_rt_arg(index: i32) -> str
 extern "C" func lityx_rt_os_name() -> str
 extern "C" func lityx_rt_os_arch() -> str
 extern "C" func lityx_rt_os_hostname() -> str
@@ -17,6 +18,10 @@ public func exit(code: i32) -> void {
 
 public func arg_count() -> i32 {
     return lityx_rt_argc()
+}
+
+public func arg(index: i32) -> str {
+    return lityx_rt_arg(index)
 }
 
 public func name() -> str {

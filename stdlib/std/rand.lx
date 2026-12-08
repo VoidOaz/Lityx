@@ -1,0 +1,24 @@
+package std.rand
+
+// Fast seedable pseudo-random number generator backed by lityx_rt
+
+extern "C" func lityx_rt_rand_seed(seed: u64) -> void
+extern "C" func lityx_rt_rand_next_u64() -> u64
+extern "C" func lityx_rt_rand_range_i64(min_val: i64, max_val: i64) -> i64
+extern "C" func lityx_rt_rand_next_f64() -> f64
+
+public func seed(s: u64) -> void {
+    lityx_rt_rand_seed(s)
+}
+
+public func next_u64() -> u64 {
+    return lityx_rt_rand_next_u64()
+}
+
+public func range_i64(min_val: i64, max_val: i64) -> i64 {
+    return lityx_rt_rand_range_i64(min_val, max_val)
+}
+
+public func next_f64() -> f64 {
+    return lityx_rt_rand_next_f64()
+}

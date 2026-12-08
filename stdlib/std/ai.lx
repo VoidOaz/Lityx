@@ -1,0 +1,71 @@
+package std.ai
+
+// Native Transformer neural training & local .lai inference engine
+
+public struct AiModel {
+    id: u64
+}
+
+extern "C" func lityx_rt_ai_create(name_ptr: *u8, name_len: usize) -> u64
+extern "C" func lityx_rt_ai_create_sized(name_ptr: *u8, name_len: usize, preset_ptr: *u8, preset_len: usize) -> u64
+extern "C" func lityx_rt_ai_set_epochs(id: u64, epochs: i64) -> void
+extern "C" func lityx_rt_ai_set_precision(id: u64, prec_ptr: *u8, prec_len: usize) -> void
+extern "C" func lityx_rt_ai_set_system(id: u64, sys_ptr: *u8, sys_len: usize) -> void
+extern "C" func lityx_rt_ai_train(id: u64, dataset_ptr: *u8, dataset_len: usize, out_lai_ptr: *u8, out_lai_len: usize) -> bool
+extern "C" func lityx_rt_ai_train_file(dataset_ptr: *u8, dataset_len: usize, out_lai_ptr: *u8, out_lai_len: usize) -> bool
+extern "C" func lityx_rt_ai_load(lai_ptr: *u8, lai_len: usize) -> u64
+extern "C" func lityx_rt_ai_ask(id: u64, prompt_ptr: *u8, prompt_len: usize) -> str
+extern "C" func lityx_rt_ai_ask_opts(id: u64, prompt_ptr: *u8, prompt_len: usize, max_tokens: i64, temperature: f64) -> str
+extern "C" func lityx_rt_ai_info(id: u64) -> str
+extern "C" func lityx_rt_ai_destroy(id: u64) -> void
+
+public func create(name: str) -> AiModel {
+    let mid = lityx_rt_ai_create(name.ptr, name.len)
+    return AiModel { id: mid }
+}
+
+public func create_sized(name: str, preset: str) -> AiModel {
+    let mid = lityx_rt_ai_create_sized(name.ptr, name.len, preset.ptr, preset.len)
+    return AiModel { id: mid }
+}
+
+public func set_epochs(m: AiModel, epochs: i64) -> void {
+    lityx_rt_ai_set_epochs(m.id, epochs)
+}
+
+public func set_precision(m: AiModel, precision: str) -> void {
+    lityx_rt_ai_set_precision(m.id, precision.ptr, precision.len)
+}
+
+public func set_system(m: AiModel, system_prompt: str) -> void {
+    lityx_rt_ai_set_system(m.id, system_prompt.ptr, system_prompt.len)
+}
+
+public func train(m: AiModel, dataset_path: str, out_lai_path: str) -> bool {
+    return lityx_rt_ai_train(m.id, dataset_path.ptr, dataset_path.len, out_lai_path.ptr, out_lai_path.len)
+}
+
+public func train_file(dataset_path: str, out_lai_path: str) -> bool {
+    return lityx_rt_ai_train_file(dataset_path.ptr, dataset_path.len, out_lai_path.ptr, out_lai_path.len)
+}
+
+public func load(lai_path: str) -> AiModel {
+    let mid = lityx_rt_ai_load(lai_path.ptr, lai_path.len)
+    return AiModel { id: mid }
+}
+
+public func ask(m: AiModel, prompt: str) -> str {
+    return lityx_rt_ai_ask(m.id, prompt.ptr, prompt.len)
+}
+
+public func ask_opts(m: AiModel, prompt: str, max_tokens: i64, temperature: f64) -> str {
+    return lityx_rt_ai_ask_opts(m.id, prompt.ptr, prompt.len, max_tokens, temperature)
+}
+
+public func info(m: AiModel) -> str {
+    return lityx_rt_ai_info(m.id)
+}
+
+public func free(m: AiModel) -> void {
+    lityx_rt_ai_destroy(m.id)
+}

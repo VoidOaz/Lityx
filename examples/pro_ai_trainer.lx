@@ -1,0 +1,77 @@
+package pro_ai_trainer
+
+import std.ai
+import std.fs
+import std.io
+import std.time
+
+func run_eval(model: AiModel, tag: str, question: str) -> void {
+    io.println("[" + tag + "] Soru  : " + question)
+    let answer = ai.ask_opts(model, question, 96, 0.25)
+    io.println("[" + tag + "] Yanit : " + answer)
+    io.println("")
+}
+
+func main() -> i32 {
+    let dataset_path = "pro_veriler.jsonl"
+    let output_path = "pro_model.lai"
+
+    io.println("=================================================================")
+    io.println(" Lityx Profesyonel Yapay Zeka Egitim Hatti (.lai v2)")
+    io.println("=================================================================")
+
+    if !fs.exists(dataset_path) {
+        io.println("Hata: Veri seti bulunamadi -> " + dataset_path)
+        return 1
+    }
+
+    let dataset_bytes = fs.file_size(dataset_path)
+    io.print("Veri seti dogrulandi : " + dataset_path + " (")
+    io.print_int(cast<i64>(dataset_bytes))
+    io.println(" bayt)")
+    io.println("Hedef model dosyasi  : " + output_path)
+    io.println("Mimari ve Hassasiyet : auto | f32 | 90 epoch | .lai v2")
+    io.println("")
+
+    let model = ai.create_sized("lityx-pro-asistan", "auto")
+    ai.set_precision(model, "f32")
+    ai.set_epochs(model, 90)
+    ai.set_system(
+        model,
+        "Sen Lityx Neural Engine ile egitilmis, Turkce ve yazilim konularinda net, dogru ve yardimsever yanitlar veren profesyonel bir yerel yapay zeka asistanisin."
+    )
+
+    let start_ms = time.now_ms()
+    let trained = ai.train(model, dataset_path, output_path)
+    let elapsed_ms = time.now_ms() - start_ms
+
+    if !trained {
+        io.println("Hata: Model egitimi sirasinda bir sorun olustu.")
+        ai.free(model)
+        return 1
+    }
+
+    let model_bytes = fs.file_size(output_path)
+    io.println("")
+    io.println("Egitim basariyla tamamlandi.")
+    io.println("Model Ozeti          : " + ai.info(model))
+    io.print("Toplam Sure (ms)     : ")
+    io.print_int(cast<i64>(elapsed_ms))
+    io.println("")
+    io.print("Cikti Boyutu (bayt)  : ")
+    io.print_int(cast<i64>(model_bytes))
+    io.println("")
+    io.println("")
+    io.println("--- Dogrulama Testleri ---")
+    run_eval(model, "Test-1", "Merhaba")
+    run_eval(model, "Test-2", "Lityx nedir?")
+    run_eval(model, "Test-3", "Bellek guvenligi neden onemlidir?")
+    run_eval(model, "Test-4", "lx runai komutu ne ise yarar?")
+
+    ai.free(model)
+
+    io.println("Yerel terminal sohbetini baslatmak icin:")
+    io.println("  lx runai examples/pro_model.lai")
+    io.println("=================================================================")
+    return 0
+}

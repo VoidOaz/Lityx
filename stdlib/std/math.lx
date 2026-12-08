@@ -11,9 +11,16 @@ extern "C" func lityx_rt_pow(base: f64, exp: f64) -> f64
 extern "C" func lityx_rt_sin(x: f64) -> f64
 extern "C" func lityx_rt_cos(x: f64) -> f64
 extern "C" func lityx_rt_tan(x: f64) -> f64
+extern "C" func lityx_rt_asin(x: f64) -> f64
+extern "C" func lityx_rt_acos(x: f64) -> f64
+extern "C" func lityx_rt_atan2(y: f64, x: f64) -> f64
 extern "C" func lityx_rt_floor(x: f64) -> f64
 extern "C" func lityx_rt_ceil(x: f64) -> f64
 extern "C" func lityx_rt_round(x: f64) -> f64
+extern "C" func lityx_rt_log(x: f64) -> f64
+extern "C" func lityx_rt_log2(x: f64) -> f64
+extern "C" func lityx_rt_log10(x: f64) -> f64
+extern "C" func lityx_rt_exp(x: f64) -> f64
 
 public func abs(x: i64) -> i64 {
     if x < 0 {
@@ -53,34 +60,42 @@ public func clamp(x: i64, low: i64, high: i64) -> i64 {
     return x
 }
 
-public func sqrt(x: f64) -> f64 {
-    return lityx_rt_sqrt(x)
+public func fmin(a: f64, b: f64) -> f64 {
+    if a < b {
+        return a
+    }
+    return b
 }
 
-public func pow(base: f64, exp: f64) -> f64 {
-    return lityx_rt_pow(base, exp)
+public func fmax(a: f64, b: f64) -> f64 {
+    if a > b {
+        return a
+    }
+    return b
 }
 
-public func sin(x: f64) -> f64 {
-    return lityx_rt_sin(x)
+public func fclamp(x: f64, low: f64, high: f64) -> f64 {
+    if x < low {
+        return low
+    }
+    if x > high {
+        return high
+    }
+    return x
 }
 
-public func cos(x: f64) -> f64 {
-    return lityx_rt_cos(x)
-}
-
-public func tan(x: f64) -> f64 {
-    return lityx_rt_tan(x)
-}
-
-public func floor(x: f64) -> f64 {
-    return lityx_rt_floor(x)
-}
-
-public func ceil(x: f64) -> f64 {
-    return lityx_rt_ceil(x)
-}
-
-public func round(x: f64) -> f64 {
-    return lityx_rt_round(x)
-}
+public func sqrt(x: f64) -> f64 { return lityx_rt_sqrt(x) }
+public func pow(base: f64, exp: f64) -> f64 { return lityx_rt_pow(base, exp) }
+public func sin(x: f64) -> f64 { return lityx_rt_sin(x) }
+public func cos(x: f64) -> f64 { return lityx_rt_cos(x) }
+public func tan(x: f64) -> f64 { return lityx_rt_tan(x) }
+public func asin(x: f64) -> f64 { return lityx_rt_asin(x) }
+public func acos(x: f64) -> f64 { return lityx_rt_acos(x) }
+public func atan2(y: f64, x: f64) -> f64 { return lityx_rt_atan2(y, x) }
+public func floor(x: f64) -> f64 { return lityx_rt_floor(x) }
+public func ceil(x: f64) -> f64 { return lityx_rt_ceil(x) }
+public func round(x: f64) -> f64 { return lityx_rt_round(x) }
+public func log(x: f64) -> f64 { return lityx_rt_log(x) }
+public func log2(x: f64) -> f64 { return lityx_rt_log2(x) }
+public func log10(x: f64) -> f64 { return lityx_rt_log10(x) }
+public func exp(x: f64) -> f64 { return lityx_rt_exp(x) }

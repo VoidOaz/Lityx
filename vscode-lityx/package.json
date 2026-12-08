@@ -77,12 +77,16 @@
         "title": "Lityx: Emit LLVM IR (lityx emit-ir)"
       },
       {
+        "command": "lityx.runAi",
+        "title": "Lityx: Chat with Local AI Model (lx runai)"
+      },
+      {
         "command": "lityx.showCommands",
         "title": "Lityx: Show All Commands"
       },
       {
         "command": "lityx.enableFileIcons",
-        "title": "Lityx: Enable .lx File Icons in Explorer"
+        "title": "Lityx: Enable Folder & .lx Icons in Explorer"
       }
     ],
     "menus": {
@@ -105,7 +109,6 @@
       }
     },
     "configurationDefaults": {
-      "workbench.iconTheme": "lityx-icons",
       "editor.tokenColorCustomizations": {
         "textMateRules": [
           {

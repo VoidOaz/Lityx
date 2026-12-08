@@ -502,7 +502,7 @@ impl Parser {
         let mut methods = Vec::new();
         while !matches!(self.peek_kind(), TokenKind::RBrace | TokenKind::Eof) {
             let attrs = self.parse_attributes();
-            let is_pub = if matches!(self.peek_kind(), TokenKind::Public) {
+            let is_pub = if matches!(self.peek_kind(), TokenKind::Public | TokenKind::Export) {
                 self.advance();
                 true
             } else {
@@ -809,6 +809,11 @@ impl Parser {
                     TokenKind::StarEq => Some(AssignOp::MulAssign),
                     TokenKind::SlashEq => Some(AssignOp::DivAssign),
                     TokenKind::PercentEq => Some(AssignOp::ModAssign),
+                    TokenKind::AmpEq => Some(AssignOp::BitAndAssign),
+                    TokenKind::PipeEq => Some(AssignOp::BitOrAssign),
+                    TokenKind::CaretEq => Some(AssignOp::BitXorAssign),
+                    TokenKind::ShlEq => Some(AssignOp::ShlAssign),
+                    TokenKind::ShrEq => Some(AssignOp::ShrAssign),
                     _ => None,
                 };
                 if let Some(op) = assign_op {
@@ -895,7 +900,7 @@ impl Parser {
                 let blk = self.parse_block()?;
                 let s = blk.span;
                 Stmt {
-                    kind: StmtKind::Unsafe(blk), // block wrapper
+                    kind: StmtKind::Block(blk),
                     span: s,
                 }
             } else {
@@ -1034,11 +1039,21 @@ impl Parser {
             }
             TokenKind::Amp => {
                 self.advance();
+                let mutable = if matches!(self.peek_kind(), TokenKind::Mut) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
                 let operand = self.parse_unary()?;
                 let span = start.merge(operand.span);
                 Some(Expr {
                     kind: ExprKind::Unary {
-                        op: UnaryOp::AddrOf,
+                        op: if mutable {
+                            UnaryOp::AddrOfMut
+                        } else {
+                            UnaryOp::AddrOf
+                        },
                         operand: Box::new(operand),
                     },
                     span,
@@ -1203,6 +1218,20 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
+                if matches!(self.peek_kind(), TokenKind::ColonColon) {
+                    let mut segments = vec![name];
+                    let mut end_span = tok.span;
+                    while matches!(self.peek_kind(), TokenKind::ColonColon) {
+                        self.advance();
+                        let (seg, seg_span) = self.expect_ident("path segment")?;
+                        segments.push(seg);
+                        end_span = seg_span;
+                    }
+                    return Some(Expr {
+                        kind: ExprKind::Path(segments),
+                        span: tok.span.merge(end_span),
+                    });
+                }
                 // Disambiguate StructInit (`Point { x: 1, y: 2 }`) when `{` is followed by `ident :`
                 if matches!(self.peek_kind(), TokenKind::LBrace)
                     && matches!(self.peek_next_kind(), TokenKind::Ident(_))
@@ -1244,14 +1273,44 @@ impl Parser {
             }
             TokenKind::LBracket => {
                 self.advance();
-                let mut elems = Vec::new();
-                while !matches!(self.peek_kind(), TokenKind::RBracket | TokenKind::Eof) {
-                    elems.push(self.parse_expr(0)?);
-                    if matches!(self.peek_kind(), TokenKind::Comma) {
+                if matches!(self.peek_kind(), TokenKind::RBracket) {
+                    let end = self.advance().span;
+                    return Some(Expr {
+                        kind: ExprKind::ArrayInit(Vec::new()),
+                        span: tok.span.merge(end),
+                    });
+                }
+                let first = self.parse_expr(0)?;
+                if matches!(self.peek_kind(), TokenKind::Semicolon) {
+                    self.advance();
+                    let count_tok = self.peek().clone();
+                    let count = if let TokenKind::IntLit(n) = count_tok.kind {
                         self.advance();
+                        n as usize
                     } else {
+                        self.diagnostics.push(Diagnostic::error(
+                            "E0111",
+                            "Expected constant integer repeat count after `;` in array literal",
+                            count_tok.span,
+                        ));
+                        return None;
+                    };
+                    let end = self.consume(&TokenKind::RBracket, "Expected `]`")?.span;
+                    return Some(Expr {
+                        kind: ExprKind::ArrayRepeat {
+                            value: Box::new(first),
+                            count,
+                        },
+                        span: tok.span.merge(end),
+                    });
+                }
+                let mut elems = vec![first];
+                while matches!(self.peek_kind(), TokenKind::Comma) {
+                    self.advance();
+                    if matches!(self.peek_kind(), TokenKind::RBracket) {
                         break;
                     }
+                    elems.push(self.parse_expr(0)?);
                 }
                 let end = self.consume(&TokenKind::RBracket, "Expected `]`")?.span;
                 Some(Expr {
@@ -1291,5 +1350,36 @@ print("Hello, World!")
         assert_eq!(module.imports.len(), 1);
         assert_eq!(module.imports[0].path, vec!["std", "io"]);
         assert_eq!(module.items.len(), 1);
+    }
+
+    #[test]
+    fn parses_match_block_without_unsafe_and_paths_and_array_repeat() {
+        let src = r#"
+package test_mod
+func main() -> i32 {
+    let t = Instant::now()
+    var buf: [4]u8 = [0; 4]
+    var x: i32 = 1
+    x |= 2
+    let p = &mut x
+    match x {
+        case 3 => {
+            x += 1
+        }
+        default => x = 0
+    }
+    return 0
+}
+"#;
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let module = Parser::new(tokens).parse_module().unwrap();
+        if let TopLevelItem::Function(f) = &module.items[0] {
+            assert!(matches!(f.body.stmts[5].kind, StmtKind::Match { .. }));
+            if let StmtKind::Match { arms, .. } = &f.body.stmts[5].kind {
+                assert!(matches!(arms[0].body.kind, StmtKind::Block(_)));
+            }
+        } else {
+            panic!("expected function");
+        }
     }
 }

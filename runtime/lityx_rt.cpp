@@ -1,6 +1,7 @@
 #include "lityx_rt.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -21,10 +23,16 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 #elif defined(_WIN32)
+#include <malloc.h>
 #include <windows.h>
 #endif
 
 namespace {
+
+std::string slice_to_string(LityxStrSlice s) {
+    if (!s.ptr || s.len == 0) return {};
+    return std::string(reinterpret_cast<const char*>(s.ptr), s.len);
+}
 
 LityxStrSlice make_rt_str(const std::string& s) {
     if (s.empty()) {
@@ -51,7 +59,33 @@ std::string read_first_line(const std::string& path) {
     return {};
 }
 
-// CRC32 + Adler32 + Uncompressed DEFLATE PNG encoder
+double parse_double_safe(const std::string& s, double fallback) {
+    if (s.empty()) return fallback;
+    char* end = nullptr;
+    double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str()) return fallback;
+    return v;
+}
+
+uint64_t parse_u64_safe(const std::string& s, uint64_t fallback) {
+    if (s.empty()) return fallback;
+    char* end = nullptr;
+    unsigned long long v = std::strtoull(s.c_str(), &end, 10);
+    if (end == s.c_str()) return fallback;
+    return static_cast<uint64_t>(v);
+}
+
+size_t normalize_alignment(size_t align) {
+    size_t min_align = sizeof(void*);
+    if (align < min_align) align = min_align;
+    size_t pow2 = min_align;
+    while (pow2 < align && pow2 < (size_t(1) << 20)) {
+        pow2 <<= 1;
+    }
+    return pow2;
+}
+
+// CRC32 + Uncompressed DEFLATE PNG encoder
 uint32_t crc32_update(uint32_t crc, const uint8_t* buf, size_t len) {
     uint32_t c = crc ^ 0xFFFFFFFFU;
     for (size_t i = 0; i < len; ++i) {
@@ -85,9 +119,32 @@ struct CanvasData {
     std::vector<uint8_t> rgba;
 };
 
+void set_pixel_unlocked(CanvasData& c, int32_t x, int32_t y, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= c.width || static_cast<uint32_t>(y) >= c.height) return;
+    size_t idx = (static_cast<size_t>(y) * c.width + static_cast<size_t>(x)) * 4;
+    c.rgba[idx] = r;
+    c.rgba[idx + 1] = g;
+    c.rgba[idx + 2] = b;
+    c.rgba[idx + 3] = a;
+}
+
 std::mutex g_gfx_mutex;
 uint64_t g_next_canvas_id = 1;
 std::unordered_map<uint64_t, CanvasData> g_canvases;
+
+std::mutex g_args_mutex;
+std::vector<std::string> g_cli_args;
+
+std::mutex g_rand_mutex;
+uint64_t g_rand_state = 0x853c49e6748fea9bULL;
+
+uint64_t splitmix64_next() {
+    g_rand_state += 0x9e3779b97f4a7c15ULL;
+    uint64_t z = g_rand_state;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
 
 } // namespace
 
@@ -119,6 +176,18 @@ void lityx_rt_eprint_str(const uint8_t* ptr, size_t len) {
 void lityx_rt_print_i64(int64_t val) { std::printf("%lld\n", static_cast<long long>(val)); }
 void lityx_rt_print_f64(double val) { std::printf("%g\n", val); }
 void lityx_rt_print_bool(bool val) { std::fputs(val ? "true\n" : "false\n", stdout); }
+
+LityxStrSlice lityx_rt_read_line() {
+    std::string line;
+    if (!std::getline(std::cin, line)) {
+        return make_rt_str("");
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+    return make_rt_str(line);
+}
+
 void lityx_rt_flush_stdout() { std::fflush(stdout); }
 
 // std.math
@@ -127,22 +196,52 @@ double lityx_rt_pow(double base, double exp) { return std::pow(base, exp); }
 double lityx_rt_sin(double x) { return std::sin(x); }
 double lityx_rt_cos(double x) { return std::cos(x); }
 double lityx_rt_tan(double x) { return std::tan(x); }
+double lityx_rt_asin(double x) { return std::asin(x); }
+double lityx_rt_acos(double x) { return std::acos(x); }
+double lityx_rt_atan2(double y, double x) { return std::atan2(y, x); }
 double lityx_rt_floor(double x) { return std::floor(x); }
 double lityx_rt_ceil(double x) { return std::ceil(x); }
 double lityx_rt_round(double x) { return std::round(x); }
+double lityx_rt_log(double x) { return std::log(x); }
+double lityx_rt_log2(double x) { return std::log2(x); }
+double lityx_rt_log10(double x) { return std::log10(x); }
+double lityx_rt_exp(double x) { return std::exp(x); }
 
 // std.mem
 uint8_t* lityx_rt_alloc(size_t size, size_t align) {
     if (size == 0) return nullptr;
-    size_t aligned = ((size + align - 1) / align) * align;
-    return static_cast<uint8_t*>(std::aligned_alloc(align, aligned));
+    size_t norm_align = normalize_alignment(align);
+#if defined(_WIN32)
+    return static_cast<uint8_t*>(_aligned_malloc(size, norm_align));
+#else
+    void* ptr = nullptr;
+    if (posix_memalign(&ptr, norm_align, size) != 0) {
+        return nullptr;
+    }
+    return static_cast<uint8_t*>(ptr);
+#endif
 }
 
 uint8_t* lityx_rt_realloc(uint8_t* ptr, size_t new_size) {
+    if (new_size == 0) {
+        lityx_rt_free(ptr);
+        return nullptr;
+    }
+#if defined(_WIN32)
+    return static_cast<uint8_t*>(_aligned_realloc(ptr, new_size, 16));
+#else
     return static_cast<uint8_t*>(std::realloc(ptr, new_size));
+#endif
 }
 
-void lityx_rt_free(uint8_t* ptr) { std::free(ptr); }
+void lityx_rt_free(uint8_t* ptr) {
+    if (!ptr) return;
+#if defined(_WIN32)
+    _aligned_free(ptr);
+#else
+    std::free(ptr);
+#endif
+}
 
 void lityx_rt_memcpy(uint8_t* dst, const uint8_t* src, size_t len) {
     if (dst && src && len > 0) std::memcpy(dst, src, len);
@@ -168,8 +267,30 @@ void lityx_rt_sleep_ms(uint64_t ms) {
 }
 
 // std.os & std.fs
+void lityx_rt_init_args(int32_t argc, const char** argv) {
+    std::lock_guard<std::mutex> lock(g_args_mutex);
+    g_cli_args.clear();
+    if (argc > 0 && argv) {
+        for (int32_t i = 0; i < argc; ++i) {
+            g_cli_args.emplace_back(argv[i] ? argv[i] : "");
+        }
+    }
+}
+
 void lityx_rt_exit(int32_t code) { std::exit(code); }
-int32_t lityx_rt_argc() { return 0; }
+
+int32_t lityx_rt_argc() {
+    std::lock_guard<std::mutex> lock(g_args_mutex);
+    return static_cast<int32_t>(g_cli_args.size());
+}
+
+LityxStrSlice lityx_rt_arg(int32_t index) {
+    std::lock_guard<std::mutex> lock(g_args_mutex);
+    if (index < 0 || static_cast<size_t>(index) >= g_cli_args.size()) {
+        return make_rt_str("");
+    }
+    return make_rt_str(g_cli_args[static_cast<size_t>(index)]);
+}
 
 LityxStrSlice lityx_rt_os_name() {
 #if defined(_WIN32)
@@ -250,8 +371,14 @@ bool lityx_rt_fs_write_text(const uint8_t* path_ptr, size_t path_len, const uint
     std::string p(reinterpret_cast<const char*>(path_ptr), path_len);
     std::ofstream ofs(p, std::ios::binary);
     if (!ofs) return false;
-    if (data_ptr && data_len > 0) ofs.write(reinterpret_cast<const char*>(data_ptr), static_cast<std::streamsize>(data_len));
+    if (data_ptr && data_len > 0) {
+        ofs.write(reinterpret_cast<const char*>(data_ptr), static_cast<std::streamsize>(data_len));
+    }
     return ofs.good();
+}
+
+bool lityx_rt_fs_write_bytes(const uint8_t* path_ptr, size_t path_len, const uint8_t* data_ptr, size_t data_len) {
+    return lityx_rt_fs_write_text(path_ptr, path_len, data_ptr, data_len);
 }
 
 LityxStrSlice lityx_rt_fs_read_text(const uint8_t* path_ptr, size_t path_len) {
@@ -262,6 +389,13 @@ LityxStrSlice lityx_rt_fs_read_text(const uint8_t* path_ptr, size_t path_len) {
     std::ostringstream ss;
     ss << ifs.rdbuf();
     return make_rt_str(ss.str());
+}
+
+bool lityx_rt_fs_mkdir(const uint8_t* path_ptr, size_t path_len) {
+    if (!path_ptr || path_len == 0) return false;
+    std::string p(reinterpret_cast<const char*>(path_ptr), path_len);
+    std::error_code ec;
+    return std::filesystem::create_directories(p, ec) || std::filesystem::is_directory(p, ec);
 }
 
 bool lityx_rt_fs_remove(const uint8_t* path_ptr, size_t path_len) {
@@ -325,7 +459,7 @@ LityxStrSlice lityx_rt_hw_cpu_name() {
     while (std::getline(ifs, line)) {
         if (line.rfind("model name", 0) == 0) {
             auto pos = line.find(':');
-            if (pos != std::string::npos) {
+            if (pos != std::string::npos && pos + 2 <= line.size()) {
                 return make_rt_str(line.substr(pos + 2));
             }
         }
@@ -355,7 +489,8 @@ uint64_t lityx_rt_hw_cpu_freq_mhz() {
         if (line.rfind("cpu MHz", 0) == 0) {
             auto pos = line.find(':');
             if (pos != std::string::npos) {
-                return static_cast<uint64_t>(std::stod(line.substr(pos + 1)));
+                double mhz = parse_double_safe(line.substr(pos + 1), 0.0);
+                if (mhz > 0.0) return static_cast<uint64_t>(mhz);
             }
         }
     }
@@ -369,7 +504,8 @@ double lityx_rt_hw_cpu_temp_c() {
     for (const auto& entry : std::filesystem::directory_iterator("/sys/class/thermal", ec)) {
         auto val = read_first_line(entry.path().string() + "/temp");
         if (!val.empty()) {
-            return std::stod(val) / 1000.0;
+            double milli = parse_double_safe(val, 0.0);
+            if (milli != 0.0) return milli / 1000.0;
         }
     }
 #endif
@@ -449,7 +585,7 @@ uint64_t lityx_rt_hw_gpu_vram_mb() {
     for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
         auto vram = read_first_line(entry.path().string() + "/device/mem_info_vram_total");
         if (!vram.empty()) {
-            return std::stoull(vram) / (1024ULL * 1024ULL);
+            return parse_u64_safe(vram, 0) / (1024ULL * 1024ULL);
         }
     }
 #endif
@@ -463,7 +599,7 @@ double lityx_rt_hw_gpu_temp_c() {
         auto name = read_first_line(entry.path().string() + "/name");
         if (name == "amdgpu" || name == "nvidia" || name == "nouveau") {
             auto temp = read_first_line(entry.path().string() + "/temp1_input");
-            if (!temp.empty()) return std::stod(temp) / 1000.0;
+            if (!temp.empty()) return parse_double_safe(temp, 0.0) / 1000.0;
         }
     }
 #endif
@@ -476,7 +612,7 @@ uint32_t lityx_rt_hw_cooler_fan_rpm() {
     for (const auto& entry : std::filesystem::directory_iterator("/sys/class/hwmon", ec)) {
         auto rpm = read_first_line(entry.path().string() + "/fan1_input");
         if (!rpm.empty()) {
-            return static_cast<uint32_t>(std::stoul(rpm));
+            return static_cast<uint32_t>(parse_u64_safe(rpm, 0));
         }
     }
 #endif
@@ -485,6 +621,9 @@ uint32_t lityx_rt_hw_cooler_fan_rpm() {
 
 // std.gfx (Pixel Canvas & Native PNG Encoder)
 uint64_t lityx_rt_gfx_create(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0 || width > 16384 || height > 16384) {
+        return 0;
+    }
     std::lock_guard<std::mutex> lock(g_gfx_mutex);
     uint64_t id = g_next_canvas_id++;
     CanvasData data;
@@ -512,29 +651,49 @@ void lityx_rt_gfx_set_pixel(uint64_t id, int32_t x, int32_t y, uint8_t r, uint8_
     std::lock_guard<std::mutex> lock(g_gfx_mutex);
     auto it = g_canvases.find(id);
     if (it == g_canvases.end()) return;
-    auto& c = it->second;
-    if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= c.width || static_cast<uint32_t>(y) >= c.height) return;
+    set_pixel_unlocked(it->second, x, y, r, g, b, a);
+}
+
+uint32_t lityx_rt_gfx_get_pixel(uint64_t id, int32_t x, int32_t y) {
+    std::lock_guard<std::mutex> lock(g_gfx_mutex);
+    auto it = g_canvases.find(id);
+    if (it == g_canvases.end()) return 0;
+    const auto& c = it->second;
+    if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= c.width || static_cast<uint32_t>(y) >= c.height) return 0;
     size_t idx = (static_cast<size_t>(y) * c.width + static_cast<size_t>(x)) * 4;
-    c.rgba[idx] = r;
-    c.rgba[idx + 1] = g;
-    c.rgba[idx + 2] = b;
-    c.rgba[idx + 3] = a;
+    return (static_cast<uint32_t>(c.rgba[idx]) << 24)
+        | (static_cast<uint32_t>(c.rgba[idx + 1]) << 16)
+        | (static_cast<uint32_t>(c.rgba[idx + 2]) << 8)
+        | static_cast<uint32_t>(c.rgba[idx + 3]);
 }
 
 void lityx_rt_gfx_fill_rect(uint64_t id, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    for (int32_t py = y; py < y + h; ++py) {
-        for (int32_t px = x; px < x + w; ++px) {
-            lityx_rt_gfx_set_pixel(id, px, py, r, g, b, a);
+    if (w <= 0 || h <= 0) return;
+    std::lock_guard<std::mutex> lock(g_gfx_mutex);
+    auto it = g_canvases.find(id);
+    if (it == g_canvases.end()) return;
+    auto& c = it->second;
+    int32_t x_start = std::max<int32_t>(0, x);
+    int32_t y_start = std::max<int32_t>(0, y);
+    int32_t x_end = std::min<int32_t>(static_cast<int32_t>(c.width), x + w);
+    int32_t y_end = std::min<int32_t>(static_cast<int32_t>(c.height), y + h);
+    for (int32_t py = y_start; py < y_end; ++py) {
+        for (int32_t px = x_start; px < x_end; ++px) {
+            set_pixel_unlocked(c, px, py, r, g, b, a);
         }
     }
 }
 
 void lityx_rt_gfx_draw_line(uint64_t id, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::lock_guard<std::mutex> lock(g_gfx_mutex);
+    auto it = g_canvases.find(id);
+    if (it == g_canvases.end()) return;
+    auto& c = it->second;
     int32_t dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int32_t dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int32_t err = dx + dy;
     while (true) {
-        lityx_rt_gfx_set_pixel(id, x0, y0, r, g, b, a);
+        set_pixel_unlocked(c, x0, y0, r, g, b, a);
         if (x0 == x1 && y0 == y1) break;
         int32_t e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
@@ -543,10 +702,16 @@ void lityx_rt_gfx_draw_line(uint64_t id, int32_t x0, int32_t y0, int32_t x1, int
 }
 
 void lityx_rt_gfx_draw_circle(uint64_t id, int32_t cx, int32_t cy, int32_t radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (radius < 0) return;
+    std::lock_guard<std::mutex> lock(g_gfx_mutex);
+    auto it = g_canvases.find(id);
+    if (it == g_canvases.end()) return;
+    auto& c = it->second;
+    int64_t r2 = static_cast<int64_t>(radius) * radius;
     for (int32_t dy = -radius; dy <= radius; ++dy) {
         for (int32_t dx = -radius; dx <= radius; ++dx) {
-            if (dx * dx + dy * dy <= radius * radius) {
-                lityx_rt_gfx_set_pixel(id, cx + dx, cy + dy, r, g, b, a);
+            if (static_cast<int64_t>(dx) * dx + static_cast<int64_t>(dy) * dy <= r2) {
+                set_pixel_unlocked(c, cx + dx, cy + dy, r, g, b, a);
             }
         }
     }
@@ -563,8 +728,8 @@ bool lityx_rt_gfx_save_png(uint64_t id, const uint8_t* path_ptr, size_t path_len
         if (it == g_canvases.end()) return false;
         copy = it->second;
     }
+    if (copy.width == 0 || copy.height == 0 || copy.rgba.empty()) return false;
 
-    // Build raw filtered scanlines (filter byte 0 per row)
     std::vector<uint8_t> raw;
     size_t row_bytes = static_cast<size_t>(copy.width) * 4;
     raw.reserve(copy.height * (1 + row_bytes));
@@ -574,7 +739,6 @@ bool lityx_rt_gfx_save_png(uint64_t id, const uint8_t* path_ptr, size_t path_len
         raw.insert(raw.end(), row, row + row_bytes);
     }
 
-    // Wrap raw scanlines in valid zlib stored blocks (no external zlib dependency required)
     std::vector<uint8_t> zlib_stream;
     zlib_stream.push_back(0x78);
     zlib_stream.push_back(0x01);
@@ -594,7 +758,6 @@ bool lityx_rt_gfx_save_png(uint64_t id, const uint8_t* path_ptr, size_t path_len
         offset += chunk_len;
     }
 
-    // Adler-32 checksum
     uint32_t s1 = 1, s2 = 0;
     for (uint8_t b : raw) {
         s1 = (s1 + b) % 65521;
@@ -607,8 +770,8 @@ bool lityx_rt_gfx_save_png(uint64_t id, const uint8_t* path_ptr, size_t path_len
     std::vector<uint8_t> ihdr;
     write_be32(ihdr, copy.width);
     write_be32(ihdr, copy.height);
-    ihdr.push_back(8); // bit depth
-    ihdr.push_back(6); // RGBA
+    ihdr.push_back(8);
+    ihdr.push_back(6);
     ihdr.push_back(0);
     ihdr.push_back(0);
     ihdr.push_back(0);
@@ -625,6 +788,129 @@ bool lityx_rt_gfx_save_png(uint64_t id, const uint8_t* path_ptr, size_t path_len
 void lityx_rt_gfx_destroy(uint64_t id) {
     std::lock_guard<std::mutex> lock(g_gfx_mutex);
     g_canvases.erase(id);
+}
+
+// std.str
+size_t lityx_rt_str_len(LityxStrSlice s) {
+    return s.ptr ? s.len : 0;
+}
+
+bool lityx_rt_str_eq(LityxStrSlice a, LityxStrSlice b) {
+    if (a.len != b.len) return false;
+    if (a.len == 0) return true;
+    if (!a.ptr || !b.ptr) return false;
+    return std::memcmp(a.ptr, b.ptr, a.len) == 0;
+}
+
+LityxStrSlice lityx_rt_str_concat(LityxStrSlice a, LityxStrSlice b) {
+    return make_rt_str(slice_to_string(a) + slice_to_string(b));
+}
+
+bool lityx_rt_str_contains(LityxStrSlice haystack, LityxStrSlice needle) {
+    std::string h = slice_to_string(haystack);
+    std::string n = slice_to_string(needle);
+    return h.find(n) != std::string::npos;
+}
+
+bool lityx_rt_str_starts_with(LityxStrSlice s, LityxStrSlice prefix) {
+    if (prefix.len > s.len) return false;
+    if (prefix.len == 0) return true;
+    if (!s.ptr || !prefix.ptr) return false;
+    return std::memcmp(s.ptr, prefix.ptr, prefix.len) == 0;
+}
+
+bool lityx_rt_str_ends_with(LityxStrSlice s, LityxStrSlice suffix) {
+    if (suffix.len > s.len) return false;
+    if (suffix.len == 0) return true;
+    if (!s.ptr || !suffix.ptr) return false;
+    return std::memcmp(s.ptr + (s.len - suffix.len), suffix.ptr, suffix.len) == 0;
+}
+
+int64_t lityx_rt_str_index_of(LityxStrSlice haystack, LityxStrSlice needle) {
+    std::string h = slice_to_string(haystack);
+    std::string n = slice_to_string(needle);
+    auto pos = h.find(n);
+    return pos == std::string::npos ? -1 : static_cast<int64_t>(pos);
+}
+
+LityxStrSlice lityx_rt_str_slice(LityxStrSlice s, size_t start, size_t end) {
+    if (!s.ptr || start >= s.len || start >= end) return make_rt_str("");
+    size_t clamped_end = std::min(end, s.len);
+    return make_rt_str(std::string(reinterpret_cast<const char*>(s.ptr + start), clamped_end - start));
+}
+
+LityxStrSlice lityx_rt_str_to_upper(LityxStrSlice s) {
+    std::string str = slice_to_string(s);
+    for (char& ch : str) {
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    }
+    return make_rt_str(str);
+}
+
+LityxStrSlice lityx_rt_str_to_lower(LityxStrSlice s) {
+    std::string str = slice_to_string(s);
+    for (char& ch : str) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return make_rt_str(str);
+}
+
+LityxStrSlice lityx_rt_str_trim(LityxStrSlice s) {
+    std::string str = slice_to_string(s);
+    size_t first = 0;
+    while (first < str.size() && std::isspace(static_cast<unsigned char>(str[first]))) {
+        ++first;
+    }
+    size_t last = str.size();
+    while (last > first && std::isspace(static_cast<unsigned char>(str[last - 1]))) {
+        --last;
+    }
+    return make_rt_str(str.substr(first, last - first));
+}
+
+LityxStrSlice lityx_rt_str_from_i64(int64_t val) {
+    return make_rt_str(std::to_string(val));
+}
+
+LityxStrSlice lityx_rt_str_from_f64(double val) {
+    std::ostringstream ss;
+    ss << val;
+    return make_rt_str(ss.str());
+}
+
+int64_t lityx_rt_str_to_i64(LityxStrSlice s) {
+    std::string str = slice_to_string(s);
+    if (str.empty()) return 0;
+    char* end = nullptr;
+    long long v = std::strtoll(str.c_str(), &end, 10);
+    return end == str.c_str() ? 0 : static_cast<int64_t>(v);
+}
+
+double lityx_rt_str_to_f64(LityxStrSlice s) {
+    return parse_double_safe(slice_to_string(s), 0.0);
+}
+
+// std.rand
+void lityx_rt_rand_seed(uint64_t seed) {
+    std::lock_guard<std::mutex> lock(g_rand_mutex);
+    g_rand_state = seed != 0 ? seed : 0x853c49e6748fea9bULL;
+}
+
+uint64_t lityx_rt_rand_next_u64() {
+    std::lock_guard<std::mutex> lock(g_rand_mutex);
+    return splitmix64_next();
+}
+
+int64_t lityx_rt_rand_range_i64(int64_t min_val, int64_t max_val) {
+    if (max_val <= min_val) return min_val;
+    uint64_t span = static_cast<uint64_t>(max_val) - static_cast<uint64_t>(min_val);
+    uint64_t r = lityx_rt_rand_next_u64() % span;
+    return min_val + static_cast<int64_t>(r);
+}
+
+double lityx_rt_rand_next_f64() {
+    uint64_t r = lityx_rt_rand_next_u64();
+    return static_cast<double>(r >> 11) * (1.0 / 9007199254740992.0);
 }
 
 } // extern "C"

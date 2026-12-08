@@ -1,0 +1,21 @@
+package ai_trainer
+
+import std.ai
+import std.io
+
+func main() -> i32 {
+    io.println("Starting Lityx Native AI Training...")
+
+    let model = ai.create("lityx-chat")
+    let ok = ai.train(model, "veriler.jsonl", "model.lai")
+
+    if ok {
+        io.println("Model ready: " + ai.info(model))
+        io.println("Sample test -> Merhaba: " + ai.ask(model, "Merhaba"))
+        io.println("Sample test -> Lityx nedir?: " + ai.ask(model, "Lityx nedir?"))
+        io.println("Run terminal chat with: lx runai examples/model.lai")
+    }
+
+    ai.free(model)
+    return 0
+}

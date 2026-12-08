@@ -1,12 +1,26 @@
+const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
+const lityxCli = require('./cli/lityx-cli');
 
 const DIAGNOSTIC_SOURCE = 'lityx';
+
+const STD_MODULES = Object.keys(lityxCli.STDLIB_DOCS);
+
+const ATTRIBUTE_ITEMS = [
+  { name: 'packed', insert: 'packed', doc: 'Zero-padding hardware struct/union layout.' },
+  { name: 'align', insert: 'align(${1:4096})', doc: 'Explicit byte alignment.' },
+  { name: 'section', insert: 'section("${1:.text.boot}")', doc: 'Place symbol into named ELF/PE/Mach-O section.' },
+  { name: 'inline', insert: 'inline', doc: 'Hint LLVM to aggressively inline function.' },
+  { name: 'naked', insert: 'naked', doc: 'Omit compiler prologue/epilogue.' },
+  { name: 'interrupt', insert: 'interrupt', doc: 'Hardware interrupt handler calling convention.' },
+  { name: 'no_mangle', insert: 'no_mangle', doc: 'Export unmangled C ABI symbol.' },
+];
 
 function findLityxTomlRoot(filePath) {
   let dir = path.dirname(filePath);
   while (true) {
-    if (require('fs').existsSync(path.join(dir, 'lityx.toml'))) {
+    if (fs.existsSync(path.join(dir, 'lityx.toml'))) {
       return dir;
     }
     const parent = path.dirname(dir);
@@ -14,44 +28,6 @@ function findLityxTomlRoot(filePath) {
     dir = parent;
   }
   return null;
-}
-
-/**
- * Computes the expected package path for a .lx file:
- * - If lityx.toml exists: relative path from lityx.toml directory.
- * - Otherwise: allows `package <filename>` or `package <project_subfolders>.<filename>`
- *   matching trailing directories, without forcing parent OS folders like `Downloads.testler`.
- */
-function checkPackageMatchesFile(document, actualPkg) {
-  const filePath = document.uri.fsPath;
-  const parsed = path.parse(filePath);
-  const stem = parsed.name;
-  const tomlRoot = findLityxTomlRoot(filePath);
-
-  if (tomlRoot) {
-    const rel = path.relative(tomlRoot, filePath);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      const withoutExt = rel.slice(0, -parsed.ext.length);
-      const expected = withoutExt.split(path.sep).filter(Boolean).join('.');
-      return { valid: actualPkg === expected, expected };
-    }
-  }
-
-  const actualParts = actualPkg.split('.');
-  const dirParts = parsed.dir.split(path.sep).filter(Boolean);
-  const fullChain = [...dirParts, stem];
-
-  if (actualParts[actualParts.length - 1] !== stem || actualParts.length > fullChain.length) {
-    return { valid: false, expected: stem };
-  }
-
-  const offset = fullChain.length - actualParts.length;
-  for (let i = 0; i < actualParts.length; i++) {
-    if (actualParts[i] !== fullChain[offset + i]) {
-      return { valid: false, expected: stem };
-    }
-  }
-  return { valid: true, expected: actualPkg };
 }
 
 function computeDefaultExpectedPackage(document) {
@@ -67,98 +43,72 @@ function computeDefaultExpectedPackage(document) {
   return parsed.name;
 }
 
+function makeRangeAt(document, lineOneBased, colOneBased, length = 1) {
+  const lineIdx = Math.max(0, Math.min(document.lineCount - 1, (lineOneBased || 1) - 1));
+  const lineText = document.lineAt(lineIdx).text;
+  const colIdx = Math.max(0, Math.min(lineText.length, (colOneBased || 1) - 1));
+  const endIdx = Math.min(lineText.length, Math.max(colIdx + 1, colIdx + length));
+  return new vscode.Range(lineIdx, colIdx, lineIdx, endIdx);
+}
+
+function collectImportMap(mod) {
+  const map = new Map();
+  if (!mod || !mod.imports) return map;
+  for (const imp of mod.imports) {
+    const joined = imp.path.join('.');
+    const ns = imp.alias || imp.path[imp.path.length - 1];
+    map.set(ns, joined);
+  }
+  return map;
+}
+
 function validateLityxDocument(document, collection) {
   if (document.languageId !== 'lityx' && !document.fileName.endsWith('.lx')) {
     return;
   }
 
   const diagnostics = [];
-  const defaultPkg = computeDefaultExpectedPackage(document);
-  const lineCount = document.lineCount;
+  const src = document.getText();
+  const fsPath = document.uri && document.uri.scheme === 'file' ? document.uri.fsPath : null;
 
-  let firstCodeLineIdx = -1;
-  let inBlockComment = false;
-
-  for (let i = 0; i < lineCount; i++) {
-    let text = document.lineAt(i).text;
-    let trimmed = text.trim();
-
-    if (inBlockComment) {
-      const endIdx = trimmed.indexOf('*/');
-      if (endIdx !== -1) {
-        inBlockComment = false;
-        trimmed = trimmed.slice(endIdx + 2).trim();
+  try {
+    const tokens = lityxCli.tokenize(src);
+    const mod = new lityxCli.Parser(tokens).parseModule();
+    const semDiags = lityxCli.checkModule(mod, fsPath);
+    for (const d of semDiags) {
+      let range;
+      if (d.code === 'E0212' && mod.packageLine) {
+        const lineText = document.lineAt(Math.max(0, mod.packageLine - 1)).text;
+        const pkgStr = mod.package.join('.');
+        const idx = lineText.indexOf(pkgStr);
+        range = idx >= 0
+          ? new vscode.Range(mod.packageLine - 1, idx, mod.packageLine - 1, idx + pkgStr.length)
+          : makeRangeAt(document, d.line, d.col, pkgStr.length);
       } else {
-        continue;
+        range = makeRangeAt(document, d.line, d.col, 1);
       }
-    }
-
-    while (trimmed.startsWith('/*')) {
-      const endIdx = trimmed.indexOf('*/', 2);
-      if (endIdx !== -1) {
-        trimmed = trimmed.slice(endIdx + 2).trim();
-      } else {
-        inBlockComment = true;
-        trimmed = '';
-        break;
-      }
-    }
-
-    if (!trimmed || trimmed.startsWith('//')) {
-      continue;
-    }
-
-    firstCodeLineIdx = i;
-    break;
-  }
-
-  if (firstCodeLineIdx === -1) {
-    const range = new vscode.Range(0, 0, 0, 0);
-    const diag = new vscode.Diagnostic(
-      range,
-      `Missing package declaration. Expected 'package ${defaultPkg}'.`,
-      vscode.DiagnosticSeverity.Error
-    );
-    diag.source = DIAGNOSTIC_SOURCE;
-    diag.code = 'E0104';
-    diagnostics.push(diag);
-  } else {
-    const lineObj = document.lineAt(firstCodeLineIdx);
-    const lineText = lineObj.text;
-    const pkgMatch = lineText.match(
-      /^\s*package\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*(?:\/\/.*)?$/
-    );
-
-    if (!pkgMatch) {
       const diag = new vscode.Diagnostic(
-        lineObj.range,
-        `First statement must be 'package ${defaultPkg}'.`,
+        range,
+        d.message,
         vscode.DiagnosticSeverity.Error
       );
       diag.source = DIAGNOSTIC_SOURCE;
-      diag.code = 'E0104';
+      diag.code = d.code;
       diagnostics.push(diag);
-    } else {
-      const actualPkg = pkgMatch[1];
-      const check = checkPackageMatchesFile(document, actualPkg);
-      if (!check.valid) {
-        const startCol = lineText.indexOf(actualPkg);
-        const range = new vscode.Range(
-          firstCodeLineIdx,
-          startCol,
-          firstCodeLineIdx,
-          startCol + actualPkg.length
-        );
-        const diag = new vscode.Diagnostic(
-          range,
-          `Package '${actualPkg}' does not match file name/path. Expected 'package ${check.expected}'.`,
-          vscode.DiagnosticSeverity.Error
-        );
-        diag.source = DIAGNOSTIC_SOURCE;
-        diag.code = 'E0212';
-        diagnostics.push(diag);
-      }
     }
+  } catch (err) {
+    const line = err.line || 1;
+    const col = err.col || 1;
+    const code = err.code || 'E0109';
+    const msg = String(err.message || err).replace(/^E\d+\s*\(\d+:\d+\):\s*/, '');
+    const diag = new vscode.Diagnostic(
+      makeRangeAt(document, line, col, 1),
+      msg,
+      vscode.DiagnosticSeverity.Error
+    );
+    diag.source = DIAGNOSTIC_SOURCE;
+    diag.code = code;
+    diagnostics.push(diag);
   }
 
   collection.set(document.uri, diagnostics);
@@ -199,27 +149,215 @@ class LityxPackageQuickFixProvider {
   }
 }
 
-async function ensureLityxIconTheme(context) {
-  const wbConfig = vscode.workspace.getConfiguration('workbench');
-  const currentTheme = wbConfig.get('iconTheme');
-  if (currentTheme === 'lityx-icons') {
-    return;
-  }
-  const dismissed = context.globalState.get('lityx.iconPromptDismissed', false);
-  if (dismissed) {
-    return;
-  }
+class LityxCompletionItemProvider {
+  provideCompletionItems(document, position) {
+    const linePrefix = document.lineAt(position).text.slice(0, position.character);
+    const items = [];
 
-  const choice = await vscode.window.showInformationMessage(
-    "Lityx: Activate 'Lityx File Icons' so .lx files display the Lityx logo in Explorer?",
-    'Activate Icons',
-    "Don't Ask Again"
-  );
+    // 1. Attribute completion: `@`
+    if (/@[A-Za-z_0-9]*$/.test(linePrefix)) {
+      for (const attr of ATTRIBUTE_ITEMS) {
+        const item = new vscode.CompletionItem(`@${attr.name}`, vscode.CompletionItemKind.Property);
+        item.insertText = new vscode.SnippetString(attr.insert);
+        item.documentation = attr.doc;
+        items.push(item);
+      }
+      return items;
+    }
 
-  if (choice === 'Activate Icons') {
-    await wbConfig.update('iconTheme', 'lityx-icons', vscode.ConfigurationTarget.Global);
-  } else if (choice === "Don't Ask Again") {
-    await context.globalState.update('lityx.iconPromptDismissed', true);
+    // 2. Import path completion: `import std.` or `import `
+    const impMatch = linePrefix.match(/^\s*(?:import|from)\s+([A-Za-z0-9_.]*)$/);
+    if (impMatch) {
+      for (const m of STD_MODULES) {
+        const label = m.startsWith('std.') && impMatch[1].startsWith('std.') ? m.slice(4) : m;
+        const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Module);
+        item.detail = `Lityx Standard Library (${m})`;
+        items.push(item);
+      }
+      return items;
+    }
+
+    // Parse current module safely for namespace/symbol completion
+    let parsedMod = null;
+    try {
+      parsedMod = new lityxCli.Parser(lityxCli.tokenize(document.getText())).parseModule();
+    } catch {}
+
+    // 3. Namespace member completion: `io.`, `math.`, `gfx.`, etc.
+    const dotMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/);
+    if (dotMatch) {
+      const ns = dotMatch[1];
+      const impMap = collectImportMap(parsedMod);
+      const modPath = impMap.get(ns) || (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
+      if (modPath && lityxCli.STDLIB_DOCS[modPath]) {
+        for (const [name, info] of Object.entries(lityxCli.STDLIB_DOCS[modPath])) {
+          const isConst = name === name.toUpperCase();
+          const kind = isConst
+            ? vscode.CompletionItemKind.Constant
+            : /^[A-Z]/.test(name)
+              ? vscode.CompletionItemKind.Struct
+              : vscode.CompletionItemKind.Function;
+          const item = new vscode.CompletionItem(name, kind);
+          item.detail = info.sig;
+          item.documentation = info.doc;
+          items.push(item);
+        }
+        return items;
+      }
+    }
+
+    // 4. Static path completion: `Instant::` or `Enum::`
+    const pathMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)::[A-Za-z0-9_]*$/);
+    if (pathMatch) {
+      const typeName = pathMatch[1];
+      if (typeName === 'Instant') {
+        const item = new vscode.CompletionItem('now', vscode.CompletionItemKind.Method);
+        item.detail = 'func now() -> Instant';
+        items.push(item);
+      }
+      if (parsedMod) {
+        for (const it of parsedMod.items) {
+          if (it.kind === 'Enum' && it.name === typeName) {
+            for (const v of it.variants) {
+              items.push(new vscode.CompletionItem(v.name, vscode.CompletionItemKind.EnumMember));
+            }
+          } else if (it.kind === 'Impl' && it.target === typeName) {
+            for (const m of it.methods) {
+              items.push(new vscode.CompletionItem(m.name, vscode.CompletionItemKind.Method));
+            }
+          }
+        }
+      }
+      return items;
+    }
+
+    // 5. General completions: keywords, primitives, built-ins, document symbols
+    for (const kw of lityxCli.KEYWORDS) {
+      items.push(new vscode.CompletionItem(kw, vscode.CompletionItemKind.Keyword));
+    }
+    for (const ty of lityxCli.PRIMITIVES) {
+      items.push(new vscode.CompletionItem(ty, vscode.CompletionItemKind.TypeParameter));
+    }
+    for (const fn of ['print', 'println', 'eprint']) {
+      const info = lityxCli.STDLIB_DOCS['std.io'][fn];
+      const item = new vscode.CompletionItem(fn, vscode.CompletionItemKind.Function);
+      item.detail = info.sig;
+      item.documentation = info.doc;
+      items.push(item);
+    }
+
+    if (parsedMod) {
+      for (const it of parsedMod.items) {
+        if (it.kind === 'Func') {
+          const item = new vscode.CompletionItem(it.name, vscode.CompletionItemKind.Function);
+          item.detail = `func ${it.name}(${it.params.map((p) => p.name).join(', ')})`;
+          items.push(item);
+        } else if (it.kind === 'Struct' || it.kind === 'Union') {
+          items.push(new vscode.CompletionItem(it.name, vscode.CompletionItemKind.Struct));
+        } else if (it.kind === 'Enum') {
+          items.push(new vscode.CompletionItem(it.name, vscode.CompletionItemKind.Enum));
+        } else if (it.kind === 'Const') {
+          items.push(new vscode.CompletionItem(it.name, vscode.CompletionItemKind.Constant));
+        }
+      }
+    }
+
+    return items;
+  }
+}
+
+class LityxHoverProvider {
+  provideHover(document, position) {
+    const wordRange = document.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?/);
+    if (!wordRange) return null;
+    const word = document.getText(wordRange);
+
+    let parsedMod = null;
+    try {
+      parsedMod = new lityxCli.Parser(lityxCli.tokenize(document.getText())).parseModule();
+    } catch {}
+
+    if (word.includes('.')) {
+      const [ns, member] = word.split('.');
+      const impMap = collectImportMap(parsedMod);
+      const modPath = impMap.get(ns) || (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
+      if (modPath && lityxCli.STDLIB_DOCS[modPath] && lityxCli.STDLIB_DOCS[modPath][member]) {
+        const info = lityxCli.STDLIB_DOCS[modPath][member];
+        const md = new vscode.MarkdownString();
+        md.appendCodeblock(info.sig, 'lityx');
+        md.appendMarkdown(`\n${info.doc}`);
+        return new vscode.Hover(md, wordRange);
+      }
+    }
+
+    if (lityxCli.STDLIB_DOCS['std.io'][word]) {
+      const info = lityxCli.STDLIB_DOCS['std.io'][word];
+      const md = new vscode.MarkdownString();
+      md.appendCodeblock(info.sig, 'lityx');
+      md.appendMarkdown(`\n${info.doc}`);
+      return new vscode.Hover(md, wordRange);
+    }
+
+    if (parsedMod) {
+      for (const it of parsedMod.items) {
+        if (it.kind === 'Func' && it.name === word) {
+          const md = new vscode.MarkdownString();
+          md.appendCodeblock(`func ${it.name}(${it.params.map((p) => p.name).join(', ')})`, 'lityx');
+          return new vscode.Hover(md, wordRange);
+        }
+        if ((it.kind === 'Struct' || it.kind === 'Union') && it.name === word) {
+          const fields = it.fields.map((f) => `    ${f.name}`).join('\n');
+          const md = new vscode.MarkdownString();
+          md.appendCodeblock(`${it.kind.toLowerCase()} ${it.name} {\n${fields}\n}`, 'lityx');
+          return new vscode.Hover(md, wordRange);
+        }
+        if (it.kind === 'Enum' && it.name === word) {
+          const vars = it.variants.map((v) => `    ${v.name}`).join(',\n');
+          const md = new vscode.MarkdownString();
+          md.appendCodeblock(`enum ${it.name} {\n${vars}\n}`, 'lityx');
+          return new vscode.Hover(md, wordRange);
+        }
+      }
+    }
+
+    return null;
+  }
+}
+
+class LityxDocumentSymbolProvider {
+  provideDocumentSymbols(document) {
+    const symbols = [];
+    try {
+      const mod = new lityxCli.Parser(lityxCli.tokenize(document.getText())).parseModule();
+      for (const it of mod.items) {
+        if (it.kind === 'Func') {
+          const range = makeRangeAt(document, it.line, it.col, it.name.length);
+          symbols.push(new vscode.DocumentSymbol(it.name, 'func', vscode.SymbolKind.Function, range, range));
+        } else if (it.kind === 'Struct' || it.kind === 'Union') {
+          const range = makeRangeAt(document, it.line, it.col, it.name.length);
+          const sym = new vscode.DocumentSymbol(it.name, it.kind.toLowerCase(), vscode.SymbolKind.Struct, range, range);
+          symbols.push(sym);
+        } else if (it.kind === 'Enum') {
+          const range = makeRangeAt(document, it.line, it.col, it.name.length);
+          symbols.push(new vscode.DocumentSymbol(it.name, 'enum', vscode.SymbolKind.Enum, range, range));
+        } else if (it.kind === 'Impl') {
+          const range = makeRangeAt(document, it.line, it.col, it.target.length);
+          const parent = new vscode.DocumentSymbol(`impl ${it.target}`, '', vscode.SymbolKind.Class, range, range);
+          for (const m of it.methods) {
+            const mr = makeRangeAt(document, m.line, m.col, m.name.length);
+            parent.children.push(new vscode.DocumentSymbol(m.name, 'method', vscode.SymbolKind.Method, mr, mr));
+          }
+          symbols.push(parent);
+        } else if (it.kind === 'Const') {
+          const range = makeRangeAt(document, it.line, it.col, it.name.length);
+          symbols.push(new vscode.DocumentSymbol(it.name, 'const', vscode.SymbolKind.Constant, range, range));
+        } else if (it.kind === 'TypeAlias') {
+          const range = makeRangeAt(document, it.line, it.col, it.name.length);
+          symbols.push(new vscode.DocumentSymbol(it.name, 'type', vscode.SymbolKind.Interface, range, range));
+        }
+      }
+    } catch {}
+    return symbols;
   }
 }
 
@@ -247,7 +385,6 @@ function runLityxCommand(subcommand) {
 }
 
 function activate(context) {
-  // Automatically add bundled `lityx` and `lx` commands to every VS Code terminal PATH
   const binDir = path.join(context.extensionPath, 'bin');
   context.environmentVariableCollection.prepend('PATH', binDir + path.delimiter);
   context.environmentVariableCollection.replace('LITYX_NODE_BIN', process.execPath);
@@ -259,20 +396,43 @@ function activate(context) {
     validateLityxDocument(doc, diagnostics);
   }
 
+  const selector = { language: 'lityx' };
+
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((doc) => validateLityxDocument(doc, diagnostics)),
     vscode.workspace.onDidChangeTextDocument((ev) => validateLityxDocument(ev.document, diagnostics)),
     vscode.workspace.onDidSaveTextDocument((doc) => validateLityxDocument(doc, diagnostics)),
     vscode.workspace.onDidCloseTextDocument((doc) => diagnostics.delete(doc.uri)),
     vscode.languages.registerCodeActionsProvider(
-      { language: 'lityx', scheme: 'file' },
+      selector,
       new LityxPackageQuickFixProvider(),
       { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
     ),
+    vscode.languages.registerCompletionItemProvider(
+      selector,
+      new LityxCompletionItemProvider(),
+      '.', ':', '@'
+    ),
+    vscode.languages.registerHoverProvider(selector, new LityxHoverProvider()),
+    vscode.languages.registerDocumentSymbolProvider(selector, new LityxDocumentSymbolProvider()),
     vscode.commands.registerCommand('lityx.runFile', () => runLityxCommand('run')),
     vscode.commands.registerCommand('lityx.buildFile', () => runLityxCommand('build')),
     vscode.commands.registerCommand('lityx.checkFile', () => runLityxCommand('check')),
     vscode.commands.registerCommand('lityx.emitIr', () => runLityxCommand('emit-ir')),
+    vscode.commands.registerCommand('lityx.runAi', async () => {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { 'Lityx AI Model': ['lai'] },
+        openLabel: 'Chat with .lai Model',
+      });
+      if (!picked || picked.length === 0) return;
+      const modelPath = picked[0].fsPath;
+      const terminal =
+        vscode.window.terminals.find((t) => t.name === 'Lityx') ||
+        vscode.window.createTerminal('Lityx');
+      terminal.show(true);
+      terminal.sendText(`lx runai "${modelPath}"`);
+    }),
     vscode.commands.registerCommand('lityx.showCommands', () => {
       const terminal =
         vscode.window.terminals.find((t) => t.name === 'Lityx') ||
@@ -284,13 +444,19 @@ function activate(context) {
       await vscode.workspace
         .getConfiguration('workbench')
         .update('iconTheme', 'lityx-icons', vscode.ConfigurationTarget.Global);
-      vscode.window.showInformationMessage('Lityx File Icons enabled.');
+      vscode.window.showInformationMessage('Lityx Folder & .lx Icons enabled.');
     })
   );
-
-  ensureLityxIconTheme(context);
 }
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = {
+  activate,
+  deactivate,
+  validateLityxDocument,
+  LityxPackageQuickFixProvider,
+  LityxCompletionItemProvider,
+  LityxHoverProvider,
+  LityxDocumentSymbolProvider,
+};

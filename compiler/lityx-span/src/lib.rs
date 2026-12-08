@@ -66,37 +66,89 @@ impl Diagnostic {
         }
     }
 
+    pub fn note(code: &'static str, message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Note,
+            code,
+            message: message.into(),
+            span,
+            hint: None,
+        }
+    }
+
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
 
     pub fn render(&self, file_name: &str, source: &str) -> String {
-        let sev_label = match self.severity {
-            Severity::Error => "\x1b[1;31merror\x1b[0m",
-            Severity::Warning => "\x1b[1;33mwarning\x1b[0m",
-            Severity::Note => "\x1b[1;36mnote\x1b[0m",
+        self.render_internal(file_name, source, true)
+    }
+
+    pub fn render_plain(&self, file_name: &str, source: &str) -> String {
+        self.render_internal(file_name, source, false)
+    }
+
+    fn render_internal(&self, file_name: &str, source: &str, ansi: bool) -> String {
+        let sev_label = if ansi {
+            match self.severity {
+                Severity::Error => "\x1b[1;31merror\x1b[0m",
+                Severity::Warning => "\x1b[1;33mwarning\x1b[0m",
+                Severity::Note => "\x1b[1;36mnote\x1b[0m",
+            }
+        } else {
+            match self.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+                Severity::Note => "note",
+            }
         };
+
+        let arrow = if ansi { "\x1b[1;34m-->\x1b[0m" } else { "-->" };
         let mut out = format!(
-            "{}[{}]: {}\n  \x1b[1;34m-->\x1b[0m {}:{}:{}\n",
-            sev_label, self.code, self.message, file_name, self.span.line, self.span.col
+            "{}[{}]: {}\n  {} {}:{}:{}\n",
+            sev_label, self.code, self.message, arrow, file_name, self.span.line, self.span.col
         );
 
-        if let Some(line_str) = source.lines().nth(self.span.line.saturating_sub(1) as usize) {
+        if let Some(raw_line) = source.lines().nth(self.span.line.saturating_sub(1) as usize) {
             let line_num = self.span.line.to_string();
             let pad = " ".repeat(line_num.len());
             let col_idx = self.span.col.saturating_sub(1) as usize;
+            let mut visual_col = 0usize;
+            for (idx, ch) in raw_line.chars().enumerate() {
+                if idx >= col_idx {
+                    break;
+                }
+                visual_col += if ch == '\t' { 4 } else { 1 };
+            }
+            let display_line = raw_line.replace('\t', "    ");
             let caret_len = self.span.end.saturating_sub(self.span.start).max(1).min(64);
-            let spaces = " ".repeat(col_idx.min(line_str.len()));
+            let spaces = " ".repeat(visual_col);
             let carets = "^".repeat(caret_len);
 
-            out.push_str(&format!("  {} \x1b[1;34m|\x1b[0m\n", pad));
-            out.push_str(&format!("  \x1b[1;34m{}\x1b[0m \x1b[1;34m|\x1b[0m {}\n", line_num, line_str));
-            out.push_str(&format!("  {} \x1b[1;34m|\x1b[0m {}\x1b[1;31m{}\x1b[0m\n", pad, spaces, carets));
+            if ansi {
+                out.push_str(&format!("  {} \x1b[1;34m|\x1b[0m\n", pad));
+                out.push_str(&format!(
+                    "  \x1b[1;34m{}\x1b[0m \x1b[1;34m|\x1b[0m {}\n",
+                    line_num, display_line
+                ));
+                out.push_str(&format!(
+                    "  {} \x1b[1;34m|\x1b[0m {}\x1b[1;31m{}\x1b[0m\n",
+                    pad, spaces, carets
+                ));
+            } else {
+                out.push_str(&format!("  {} |\n", pad));
+                out.push_str(&format!("  {} | {}\n", line_num, display_line));
+                out.push_str(&format!("  {} | {}{}\n", pad, spaces, carets));
+            }
         }
 
         if let Some(hint) = &self.hint {
-            out.push_str(&format!("  \x1b[1;36mhelp\x1b[0m: {}\n", hint));
+            if ansi {
+                out.push_str(&format!("  \x1b[1;36mhelp\x1b[0m: {}\n", hint));
+            } else {
+                out.push_str(&format!("  help: {}\n", hint));
+            }
         }
         out
     }

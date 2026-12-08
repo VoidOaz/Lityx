@@ -109,12 +109,15 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json" />
   <Default Extension=".js" ContentType="application/javascript" />
+  <Default Extension=".html" ContentType="text/html" />
   <Default Extension=".cmd" ContentType="text/plain" />
   <Default Extension=".svg" ContentType="image/svg+xml" />
   <Default Extension=".png" ContentType="image/png" />
   <Default Extension=".md" ContentType="text/markdown" />
   <Default Extension=".code-snippets" ContentType="application/json" />
   <Default Extension=".vsixmanifest" ContentType="text/xml" />
+  <Default Extension=".hpp" ContentType="text/plain" />
+  <Default Extension=".cpp" ContentType="text/plain" />
 </Types>
 """
 
@@ -123,8 +126,8 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
   <Metadata>
     <Identity Language="en-US" Id="lityx" Version="2.0.0" Publisher="lityx-lang" />
     <DisplayName>Lityx Language Support</DisplayName>
-    <Description xml:space="preserve">Official Lityx (.lx) language support: bundled lityx/lx CLI, C/Python-style highlighting, .lx file icon, hardware/OS/PNG runtime, and package diagnostics.</Description>
-    <Tags>lityx,llvm,systems,programming-language</Tags>
+    <Description xml:space="preserve">Official Lityx (.lx) language support: bundled lityx/lx CLI, C/Python-style highlighting, .lx file icon, hardware/OS/PNG/AI runtime, and package diagnostics.</Description>
+    <Tags>lityx,llvm,systems,ai,programming-language</Tags>
     <Categories>Programming Languages,Themes,Snippets</Categories>
     <Icon>extension/images/lityx-icon.png</Icon>
     <License>extension/LICENSE</License>
@@ -148,7 +151,7 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
         ("language-configuration.json", False),
         ("images/lityx-icon.png", False),
         ("icons/lityx-file.svg", False),
-        ("icons/default-file.svg", False),
+        ("icons/lityx-ai-file.svg", False),
         ("icons/folder.svg", False),
         ("icons/folder-open.svg", False),
         ("icons/lityx-icon-theme.json", False),
@@ -156,10 +159,18 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
         ("themes/lityx-obsidian-theme.json", False),
         ("snippets/lityx.code-snippets", False),
         ("cli/lityx-cli.js", False),
+        ("cli/lai-studio.html", False),
         ("bin/lityx", True),
         ("bin/lx", True),
         ("bin/lityx.cmd", True),
         ("bin/lx.cmd", True),
+    ]
+
+    root_dir = ext_dir.parent
+    runtime_files = [
+        ("runtime/lityx_ai.hpp", "extension/runtime/lityx_ai.hpp"),
+        ("runtime/lityx_ai.cpp", "extension/runtime/lityx_ai.cpp"),
+        ("runtime/lityx_ai_main.cpp", "extension/runtime/lityx_ai_main.cpp"),
     ]
 
     with zipfile.ZipFile(vsix_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -167,6 +178,10 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
         zf.writestr("extension.vsixmanifest", vsix_manifest)
         for rel, is_exec in files:
             write_zip_file(zf, ext_dir / rel, f"extension/{rel}", executable=is_exec)
+        for src_rel, arc in runtime_files:
+            src_p = root_dir / src_rel
+            if src_p.exists():
+                write_zip_file(zf, src_p, arc, executable=False)
 
 
 if __name__ == "__main__":

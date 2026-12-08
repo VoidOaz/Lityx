@@ -1,0 +1,83 @@
+package std.str
+
+// UTF-8 string slice inspection, comparison, transformation, and numeric conversion
+
+extern "C" func lityx_rt_str_len(s: str) -> usize
+extern "C" func lityx_rt_str_eq(a: str, b: str) -> bool
+extern "C" func lityx_rt_str_concat(a: str, b: str) -> str
+extern "C" func lityx_rt_str_contains(haystack: str, needle: str) -> bool
+extern "C" func lityx_rt_str_starts_with(s: str, prefix: str) -> bool
+extern "C" func lityx_rt_str_ends_with(s: str, suffix: str) -> bool
+extern "C" func lityx_rt_str_index_of(haystack: str, needle: str) -> i64
+extern "C" func lityx_rt_str_slice(s: str, start: usize, end: usize) -> str
+extern "C" func lityx_rt_str_to_upper(s: str) -> str
+extern "C" func lityx_rt_str_to_lower(s: str) -> str
+extern "C" func lityx_rt_str_trim(s: str) -> str
+extern "C" func lityx_rt_str_from_i64(val: i64) -> str
+extern "C" func lityx_rt_str_from_f64(val: f64) -> str
+extern "C" func lityx_rt_str_to_i64(s: str) -> i64
+extern "C" func lityx_rt_str_to_f64(s: str) -> f64
+
+public func len(s: str) -> usize {
+    return lityx_rt_str_len(s)
+}
+
+public func is_empty(s: str) -> bool {
+    return lityx_rt_str_len(s) == 0
+}
+
+public func eq(a: str, b: str) -> bool {
+    return lityx_rt_str_eq(a, b)
+}
+
+public func concat(a: str, b: str) -> str {
+    return lityx_rt_str_concat(a, b)
+}
+
+public func contains(haystack: str, needle: str) -> bool {
+    return lityx_rt_str_contains(haystack, needle)
+}
+
+public func starts_with(s: str, prefix: str) -> bool {
+    return lityx_rt_str_starts_with(s, prefix)
+}
+
+public func ends_with(s: str, suffix: str) -> bool {
+    return lityx_rt_str_ends_with(s, suffix)
+}
+
+public func index_of(haystack: str, needle: str) -> i64 {
+    return lityx_rt_str_index_of(haystack, needle)
+}
+
+public func slice(s: str, start: usize, end: usize) -> str {
+    return lityx_rt_str_slice(s, start, end)
+}
+
+public func to_upper(s: str) -> str {
+    return lityx_rt_str_to_upper(s)
+}
+
+public func to_lower(s: str) -> str {
+    return lityx_rt_str_to_lower(s)
+}
+
+public func trim(s: str) -> str {
+    return lityx_rt_str_trim(s)
+}
+
+public func from_int(val: i64) -> str {
+    return lityx_rt_str_from_i64(val)
+}
+
+public func from_float(val: f64) -> str {
+    return lityx_rt_str_from_f64(val)
+}
+
+public func to_int(s: str) -> i64 {
+    return lityx_rt_str_to_i64(s)
+}
+
+public func to_float(s: str) -> f64 {
+    return lityx_rt_str_to_f64(s)
+}

@@ -19,6 +19,24 @@ public func cpu_pause() -> void {
     lityx_rt_cpu_pause()
 }
 
+public func cpu_halt() -> void {
+    unsafe {
+        asm volatile { "hlt" }
+    }
+}
+
+public func cli() -> void {
+    unsafe {
+        asm volatile { "cli" }
+    }
+}
+
+public func sti() -> void {
+    unsafe {
+        asm volatile { "sti" }
+    }
+}
+
 public func volatile_read_u8(addr: usize) -> u8 {
     return lityx_rt_volatile_read_u8(addr)
 }

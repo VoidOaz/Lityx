@@ -11,6 +11,7 @@ public struct Canvas {
 extern "C" func lityx_rt_gfx_create(width: u32, height: u32) -> u64
 extern "C" func lityx_rt_gfx_clear(id: u64, r: u8, g: u8, b: u8, a: u8) -> void
 extern "C" func lityx_rt_gfx_set_pixel(id: u64, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) -> void
+extern "C" func lityx_rt_gfx_get_pixel(id: u64, x: i32, y: i32) -> u32
 extern "C" func lityx_rt_gfx_fill_rect(id: u64, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) -> void
 extern "C" func lityx_rt_gfx_draw_line(id: u64, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a: u8) -> void
 extern "C" func lityx_rt_gfx_draw_circle(id: u64, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a: u8) -> void
@@ -28,6 +29,10 @@ public func clear(c: Canvas, r: u8, g: u8, b: u8, a: u8) -> void {
 
 public func set_pixel(c: Canvas, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) -> void {
     lityx_rt_gfx_set_pixel(c.id, x, y, r, g, b, a)
+}
+
+public func get_pixel(c: Canvas, x: i32, y: i32) -> u32 {
+    return lityx_rt_gfx_get_pixel(c.id, x, y)
 }
 
 public func fill_rect(c: Canvas, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) -> void {

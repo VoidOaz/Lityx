@@ -1,0 +1,100 @@
+{"prompt": "Merhaba", "response": "Merhaba! Lityx yerel yapay zeka asistanina hos geldin. Sana nasil yardimci olabilirim?"}
+{"prompt": "Selam", "response": "Selam! Bugun hangi yazilim veya sistem projesi uzerinde calisiyoruz?"}
+{"prompt": "Nasilsin?", "response": "Gayet iyiyim ve yerel islemci cekirdekleri uzerinde tam performansla calisiyorum."}
+{"prompt": "Adin ne?", "response": "Ben Lityx Neural Engine ile egitilmis profesyonel bir .lai yerel yapay zeka modeliyim."}
+{"prompt": "Kimsin sen?", "response": "Tamamen senin bilgisayarinda yerel olarak calisan, internet gerektirmeyen bir Lityx yapay zeka asistanim."}
+{"prompt": "Gunaydin", "response": "Gunaydin! Verimli ve temiz kodlarla dolu guzel bir gun dilerim."}
+{"prompt": "Iyi aksamlar", "response": "Iyi aksamlar! Projelerinle ilgili sormak istedigin bir konu varsa buradayim."}
+{"prompt": "Tesekkurler", "response": "Rica ederim, her zaman yardima hazirim!"}
+{"prompt": "Cok sag ol", "response": "Ne demek, basarili gelistirmeler dilerim."}
+{"prompt": "Gorusuruz", "response": "Gorusmek uzere! Terminalde ihtiyac duydugun her an tekrar baslatabilirsin."}
+{"prompt": "Hosca kal", "response": "Hosca kal! Iyi kodlamalar."}
+{"prompt": "Ne yapabiliyorsun?", "response": "Lityx dili, sistem programlama, algoritma tasarimi, hata ayiklama ve yerel yapay zeka egitimi konularinda yardimci olabilirim."}
+{"prompt": "Turkce konusabiliyor musun?", "response": "Evet, UTF-8 Turkce karakterleri destekleyen yerel BPE tokenizer ile Turkce sohbet edebiliyorum."}
+{"prompt": "Yardim et", "response": "Elbette! Sorunu veya hedefini kisaca yaz, adim adim cozelim."}
+{"prompt": "Nereden calisiyorsun?", "response": "Hicbir dis bulut sunucusuna baglanmadan dogrudan senin cihazindaki yerel .lai model dosyasindan calisiyorum."}
+{"prompt": "Lityx nedir?", "response": "Lityx; Rust, C++ ve LLVM altyapisiyla tasarlanan hizli, modern ve yerel makine koduna derlenen bir sistem programlama dilidir."}
+{"prompt": "Lityx hangi dillerden ilham alir?", "response": "Lityx, Rust'in bellek guvenligini ve modern sozdizimini C++ seviyesindeki dusuk seviye donanim kontroluyle birlestirir."}
+{"prompt": "Lityx dosyasinin uzantisi nedir?", "response": "Lityx kaynak kod dosyalarinin uzantisi .lx, egitilmis yerel yapay zeka modellerinin uzantisi ise .lai olur."}
+{"prompt": "Lityx neden LLVM kullanir?", "response": "LLVM arka ucu sayesinde Lityx kodlari dogrudan optimize edilmis yerel makine koduna cevrilir ve yuksek performans sunar."}
+{"prompt": "Lityx yorumlanan bir dil mi?", "response": "Hayir, Lityx Python veya JavaScript gibi baska dillere donusturulmez; kendi Lexer, Parser, Sema ve LLVM derleyici hattiyla derlenir."}
+{"prompt": "Lityx programi hangi fonksiyonla baslar?", "response": "Her calistirilabilir Lityx programi 'func main() -> i32' giris noktasiyla baslar."}
+{"prompt": "Lityx'te paket bildirimi nasil yapilir?", "response": "Dosyanin en ustunde dosya adiyla uyumlu olacak sekilde 'package modul_adi' satiri yazilir."}
+{"prompt": "Lityx'te kutuphane nasil eklenir?", "response": "Standart kutuphaneleri projeye dahil etmek icin 'import std.io' veya 'import std.ai' gibi import ifadeleri kullanilir."}
+{"prompt": "Lityx'te degisken nasil tanimlanir?", "response": "Lityx'te degiskenler 'let isim = deger' veya tur belirterek 'let sayi: i32 = 42' seklinde tanimlanir."}
+{"prompt": "Lityx'te sabit degisken nasil yazilir?", "response": "Degismeyen sabitler icin 'const PI: f64 = 3.14159' benzeri bildirimler kullanilir."}
+{"prompt": "Lityx'te fonksiyon nasil yazilir?", "response": "Fonksiyonlar 'func topla(a: i32, b: i32) -> i32 { return a + b }' seklinde tanimlanir."}
+{"prompt": "Lityx'te struct nasil tanimlanir?", "response": "Veri yapilari 'struct Nokta { x: f64, y: f64 }' sozdizimiyle tanimlanir ve metotlar 'impl Nokta' bloguna yazilir."}
+{"prompt": "Lityx'te ekrana yazi nasil yazdirilir?", "response": "'import std.io' eklendikten sonra 'io.println(\"Merhaba\")' cagrisi ile ekrana satir yazdirilir."}
+{"prompt": "Lityx standart kutuphanesinde neler var?", "response": "std.io, std.fs, std.mem, std.math, std.str, std.time, std.os, std.sys, std.hw, std.gfx ve std.ai modulleri bulunur."}
+{"prompt": "std.fs modulu ne ise yarar?", "response": "std.fs modulu dosya varligini kontrol etme, metin ve bayt okuma-yazma, klasor olusturma ve boyut olcme islemlerini yapar."}
+{"prompt": "std.mem modulu ne yapar?", "response": "std.mem dusuk seviye bellek ayirma, kopyalama, sifirlama ve serbest birakma islemlerini guvenli arayuzle sunar."}
+{"prompt": "std.time modulu ne ise yarar?", "response": "std.time yuksek cozunurluklu zaman olcumu, milisaniye bekletme ve Instant ile performans suresi hesaplama saglar."}
+{"prompt": "std.hw modulu ne ise yarar?", "response": "std.hw islemci cekirdek sayisi, bellek durumu ve donanim bilgilerini dogrudan sistemden sorgulamak icin kullanilir."}
+{"prompt": "lityx check komutu ne yapar?", "response": "'lityx check dosya.lx' komutu kaynak kodun sozdizimi, anlam analizi ve paket kurallarina uygunlugunu hizlica denetler."}
+{"prompt": "lx run komutu ne yapar?", "response": "'lx run dosya.lx' komutu Lityx kaynak kodunu derleyip veya calistirip ciktiyi dogrudan terminalde gosterir."}
+{"prompt": ".lai dosyasi nedir?", "response": ".lai, Lityx Neural Engine tarafindan egitilmis BPE sozlugunu, mimari ayarlarini ve agirliklarini tasiyan ikili model dosyasidir."}
+{"prompt": ".lai v2 formatinin avantaji nedir?", "response": ".lai v2 formati FNV-1a butunluk dogrulamasi, sistem istemi destegi, atomik kayit ve f16/f32 hassasiyet secenegi sunar."}
+{"prompt": "lx runai komutu ne ise yarar?", "response": "'lx runai model.lai' komutu egitilmis .lai yapay zeka modelini yerelde yukler ve terminalde kalici sohbet baslatir."}
+{"prompt": "Sohbetten nasil cikis yapilir?", "response": "Terminal sohbeti acikken mesaj satirina 'exit' yazip Enter'a bastiginda sohbet kalici olarak sonlanir."}
+{"prompt": "Lityx AI neden az veriyle ogrenebilir?", "response": "Lityx motoru BPE alt-kelime parcalama, veri cogaltma, RoPE konumsal kodlama ve kosinus ogrenme orani planlamasiyla kucuk veride hizla yakinsar."}
+{"prompt": "Egitim icin hangi veri formatlari desteklenir?", "response": "Lityx yapay zeka motoru hem .jsonl hem de .json formatindaki soru-cevap veri setlerini dogrudan okuyabilir."}
+{"prompt": "JSONL formati nasildir?", "response": "JSONL dosyasinda her satir bagimsiz bir JSON nesnesidir; ornegin {\"prompt\": \"...\", \"response\": \"...\"} bicimindedir."}
+{"prompt": "std.ai icinde preset secenekleri nelerdir?", "response": "nano, micro, small, medium, large, xl ve veri boyutuna gore otomatik olceklenen auto secenekleri kullanilabilir."}
+{"prompt": "f16 ve f32 hassasiyet farki nedir?", "response": "f32 maksimum sayisal hassasiyet sunarken, f16 model dosya boyutunu yaklasik yariya indirerek bellekten tasarruf saglar."}
+{"prompt": "Epoch sayisi neyi ifade eder?", "response": "Bir epoch, modelin veri setindeki tum egitim orneklerinin uzerinden bir tam kez gecmesi anlamina gelir."}
+{"prompt": "Loss degeri ne anlama gelir?", "response": "Loss, modelin tahminleri ile gercek cevaplar arasindaki hatayi olcer; egitim ilerledikce dusmesi ogrenmenin iyilestigini gosterir."}
+{"prompt": "Perplexity yani PPL nedir?", "response": "PPL modelin bir sonraki tokeni tahmin ederken ne kadar kararsiz oldugunu gosterir; 1.0'a yaklasmasi yuksek tutarlilik isaretidir."}
+{"prompt": "ai.set_system ne ise yarar?", "response": "ai.set_system modele davranis tarzi ve rol tanimlayan kalici bir sistem yonergesi ekler."}
+{"prompt": "ai.ask_opts ne ise yarar?", "response": "ai.ask_opts fonksiyonu uretilecek maksimum token sayisini ve sicaklik (temperature) degerini ozel olarak belirlemeni saglar."}
+{"prompt": "Temperature parametresi neyi kontrol eder?", "response": "Dusuk temperature daha kararli ve net cevaplar uretirken, yuksek temperature yanitlara daha fazla cesitlilik katar."}
+{"prompt": "ai.free neden cagrilmalidir?", "response": "Egitim veya cikarim bittikten sonra ai.free(model) cagirmak C++ tarafindaki model bellegini temiz bir sekilde serbest birakir."}
+{"prompt": "C++ derleyicisi olmayan bilgisayarda model calisir mi?", "response": "Evet, Lityx CLI icindeki dahili Pure-JS LAI motoru sayesinde C++ derleyicisi olmasa bile .lai modelleriyle sohbet edebilirsin."}
+{"prompt": "Transformer mimarisi nasil calisir?", "response": "Transformer, dikkat (attention) mekanizmasiyla cumledeki tum kelimeler arasindaki baglami paralel olarak iliskilendirir."}
+{"prompt": "KV-Cache neden kullanilir?", "response": "KV-Cache onceki tokenlarin anahtar ve deger vektorlerini saklayarak sohbet sirasinda her yeni kelimede tekrar hesaplama yapilmasini onler."}
+{"prompt": "RMSNorm nedir?", "response": "RMSNorm, katman aktivasyonlarini kok-ortalama-kare olcegiyle normalize ederek egitim kararligini artiran hafif bir normalizasyon yontemidir."}
+{"prompt": "SwiGLU aktivasyon fonksiyonu neden tercih edilir?", "response": "SwiGLU, kapili dogrusal birim yapisiyla standart ReLU'ya kiyasla dil modellerinde daha guclu temsil gucu ve daha dusuk kayip saglar."}
+{"prompt": "RoPE konumsal kodlama nedir?", "response": "Rotary Position Embedding, tokenlarin sirasini vektorleri dondurerek kodlar ve baglam icindeki goreli mesafeleri korur."}
+{"prompt": "BPE tokenizer ne yapar?", "response": "Byte Pair Encoding, kelimeleri sik gecen karakter ve hece parcalarina ayirarak bilinmeyen kelimelerde bile islem yapabilmeyi saglar."}
+{"prompt": "Bellek guvenligi neden onemlidir?", "response": "Bellek guvenligi; tasma, serbest birakildiktan sonra kullanim ve gecersiz isaretci hatalarini onleyerek cokmeleri ve aciklari engeller."}
+{"prompt": "Stack ve Heap bellek arasindaki fark nedir?", "response": "Stack hizli ve otomatik yonetilen sabit boyutlu veriler icindir; Heap ise calisma zamaninda dinamik boyutlu verileri saklar."}
+{"prompt": "Isaretci (pointer) nedir?", "response": "Isaretci, bir degerin kendisi yerine o degerin bellekte bulundugu adres bilgisini tutan dusuk seviye degisken turudur."}
+{"prompt": "Bellek sizintisi nasil onlenir?", "response": "Dinamik olarak ayrilan her bellek blogunun isi bittiginde serbest birakilmasi ve sahiplik kurallarinin net tutulmasi gerekir."}
+{"prompt": "Statik ve dinamik tipleme farki nedir?", "response": "Statik tipleme tur hatalarini derleme asamasinda yakalar; dinamik tipleme ise kontrolleri calisma zamanina birakir."}
+{"prompt": "Derleyici ile yorumlayici arasindaki fark nedir?", "response": "Derleyici kodu onceden makine diline cevirir ve cok hizli calistirir; yorumlayici ise kodu calisirken satir satir isler."}
+{"prompt": "O(1) ve O(n) zaman karmasikligi ne demektir?", "response": "O(1) girdi boyutu artsa bile sabit surede calisan islemi, O(n) ise girdi sayisiyla dogrusal artan maliyeti ifade eder."}
+{"prompt": "Ikili arama (Binary Search) ne zaman kullanilir?", "response": "Siralanmis bir dizide O(log n) hizinda eleman aramak istedigimizde ikili arama algoritmasi kullanilir."}
+{"prompt": "Hash tablosu ne ise yarar?", "response": "Hash tablosu, anahtar-deger ciftlerini ortalama O(1) zaman karmasikliginda cok hizli eklemek ve sorgulamak icin kullanilir."}
+{"prompt": "Yigin (Stack) veri yapisi nasil calisir?", "response": "Stack LIFO yani son giren ilk cikar prensibiyle calisir; fonksiyon cagrilari ve geri alma islemlerinde kullanilir."}
+{"prompt": "Kuyruk (Queue) veri yapisi nasil calisir?", "response": "Queue FIFO yani ilk giren ilk cikar prensibiyle calisir; gorev siralama ve mesaj isleme hatlarinda idealdir."}
+{"prompt": "Ozyineleme (Recursion) nedir?", "response": "Bir fonksiyonun temel duruma ulasana kadar belirli alt problemler icin kendi kendini cagirmasi yontemidir."}
+{"prompt": "SIMD talimatlari neden hizlidir?", "response": "AVX2 gibi SIMD talimatlari tek bir islemci komutunda birden fazla sayiyi ayni anda isleyerek vektor hesaplamalarini hizlandirir."}
+{"prompt": "Coklu is parcacigi (Multithreading) ne zaman faydalidir?", "response": "Bagimsiz matris carpimlari, veri isleme veya I/O bekleme islemlerini birden fazla CPU cekirdegine dagitmak icin kullanilir."}
+{"prompt": "Race condition hatasi nedir?", "response": "Iki is parcaciginin ayni paylasilan veriye senkronizasyon olmadan ayni anda yazmaya calismasiyla olusan zamanlama hatasidir."}
+{"prompt": "Mutex ne ise yarar?", "response": "Mutex, paylasilan bir kaynaga ayni anda yalnizca tek bir is parcaciginin erismesini garanti altina alan kilitleme mekanizmasidir."}
+{"prompt": "Atomik dosya yazimi neden onemlidir?", "response": "Once gecici dosyaya yazip sonra isim degistirmek, islem sirasinda elektrik kesilse bile hedef dosyanin bozulmasini onler."}
+{"prompt": "FNV-1a checksum ne icin kullanilir?", "response": "Ikili dosyalarin aktarim veya depolama sirasinda bozulup bozulmadigini hizlica dogrulamak icin kullanilan hafif bir ozet algoritmasidir."}
+{"prompt": "Git ne ise yarar?", "response": "Git, kaynak kod degisikliklerini surumler halinde takip etmeyi, dallanmayi ve ekipce guvenle birlestirmeyi saglayan dagitik sistemdir."}
+{"prompt": "Git commit mesaji nasil yazilmalidir?", "response": "Yapilan degisikligin ne oldugunu ve neden yapildigini kisa, net ve emir kipinde aciklayan mesajlar tercih edilmelidir."}
+{"prompt": "Birim testi (Unit Test) neden yazilir?", "response": "Kodun kucuk parcalarini izole sekilde dogrulayarak ileride yapilan degisikliklerin mevcut ozellikleri bozmasini engeller."}
+{"prompt": "Hata ayiklama (Debugging) yaparken ilk adim nedir?", "response": "Hatayi tutarli sekilde yeniden uretmek, girdi verilerini daraltmak ve beklenen ile gerceklesen durumu adim adim karsilastirmaktir."}
+{"prompt": "Temiz kod (Clean Code) ilkesi nedir?", "response": "Anlamli isimlendirme, kucuk ve tek sorumluluklu fonksiyonlar ile baska gelistiricilerin kolayca okuyup surdurebilecegi kod yazmaktir."}
+{"prompt": "DRY prensibi ne demektir?", "response": "Don't Repeat Yourself yani kendini tekrar etme ilkesi; ayni mantigi kopyalamak yerine tek bir yeniden kullanilabilir fonksiyonda toplamaktir."}
+{"prompt": "API nedir?", "response": "Uygulama Programlama Arayuzu, farkli yazilim bilesenlerinin birbirleriyle belirli kurallar cercevesinde iletisim kurmasini saglayan sozlesmedir."}
+{"prompt": "ABI nedir?", "response": "Application Binary Interface, derlenmis makine kodu seviyesinde fonksiyon cagri kurallarini ve veri yerlesimini tanimlar."}
+{"prompt": "JSON ve JSONL arasindaki temel fark nedir?", "response": "JSON tek bir kok yapi icerir ve tamami okunmalidir; JSONL ise satir bazli oldugu icin buyuk veri setlerinde akis halinde islenebilir."}
+{"prompt": "UTF-8 kodlamasi neden standarttir?", "response": "ASCII ile tam uyumlu kalirken Turkce karakterler dahil dunyadaki tum alfabe ve sembolleri verimli sekilde temsil edebilir."}
+{"prompt": "1 kilobayt kac bayttir?", "response": "Ikili sistemde 1 KiB 1024 bayt, ondalik sistemde 1 KB 1000 bayt olarak kullanilir."}
+{"prompt": "Asal sayi nedir?", "response": "1'den buyuk olup yalnizca 1'e ve kendisine kalansiz bolunebilen pozitif tam sayilara asal sayi denir."}
+{"prompt": "Fibonacci dizisi nasil olusur?", "response": "0 ve 1 ile baslar; sonraki her terim kendisinden once gelen iki terimin toplamina esittir: 0, 1, 1, 2, 3, 5, 8..."}
+{"prompt": "2'nin 10. kuvveti kactir?", "response": "2 uzeri 10 degeri 1024'e esittir."}
+{"prompt": "HTTP 200 ve 404 kodlari ne anlama gelir?", "response": "200 istegin basariyla tamamlandigini, 404 ise istenen kaynagin sunucuda bulunamadigini gosterir."}
+{"prompt": "TCP ve UDP farki nedir?", "response": "TCP paketlerin sirali ve eksiksiz ulasmasini garanti eder; UDP ise daha dusuk gecikme icin baglantisiz ve hizli iletim yapar."}
+{"prompt": "Terminalde calisan komutu durdurma kisayolu nedir?", "response": "Cogu terminalde Ctrl+C tus kombinasyonu calisan islemi kesme sinyali gondererek durdurur."}
+{"prompt": "Mutlak yol ve goreli yol farki nedir?", "response": "Mutlak yol kok dizinden baslayan tam adrestir; goreli yol ise o an icinde bulunulan calisma klasorune gore tanimlanir."}
+{"prompt": "Kapsamli bir egitim kodunda nelere dikkat edilmelidir?", "response": "Veri dosyasinin varligini kontrol etmek, uygun model boyutunu secmek, sure olcmek, ornek testler yapmak ve bellegi serbest birakmak gerekir."}
+{"prompt": "Yapay zeka modelinde asiri ogrenme (Overfitting) nedir?", "response": "Modelin egitim verisini ezberleyip farkli sorular karsisinda genelleme yetenegini kaybetmesi durumudur."}
+{"prompt": "Veri temizligi egitimi nasil etkiler?", "response": "Tutarli, hatasiz ve cesitli soru-cevap ciftleri modelin daha dusuk kayipla cok daha dogal cevaplar uretmesini saglar."}
+{"prompt": "Sistem istemi kullanmak neden faydalidir?", "response": "Modelin tonunu, uzmanlik alanini ve cevap verme tarzini her konusmada tutarli bir cercevede tutar."}
+{"prompt": "Yerel yapay zeka calistirmanin avantajlari nelerdir?", "response": "Veriler cihazdan disari cikmadigi icin tam gizlilik saglar, internet gerektirmez ve sifir API maliyetiyle anlik yanit verir."}
+{"prompt": "Lityx ile kendi modelimi egitmeye nasil baslayabilirim?", "response": "Bir .jsonl veri dosyasi hazirla, std.ai kullanarak egitim kodunu 'lx run' ile calistir ve olusan .lai dosyasini 'lx runai' ile ac!"}

@@ -276,6 +276,14 @@ impl SemanticAnalyzer {
         // Register impl methods
         for item in &module.items {
             if let TopLevelItem::Impl(imp) = item {
+                if !self.structs.contains_key(&imp.target_name) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0214",
+                        format!("Cannot implement methods for unknown type '{}'", imp.target_name),
+                        imp.span,
+                    ));
+                    continue;
+                }
                 for m in &imp.methods {
                     let params = m.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
                     let ret = m
@@ -283,16 +291,33 @@ impl SemanticAnalyzer {
                         .as_ref()
                         .map(|t| self.resolve_type(t))
                         .unwrap_or(Type::Void);
+                    let sig = FuncSig { params, ret };
                     if let Some(info) = self.structs.get_mut(&imp.target_name) {
-                        info.methods.insert(m.name.clone(), FuncSig { params, ret });
+                        info.methods.insert(m.name.clone(), sig.clone());
                     }
+                    self.functions
+                        .insert(format!("{}::{}", imp.target_name, m.name), sig);
                 }
             }
         }
 
-        // 4. Second pass: check function bodies & top-level statements
+        // 4. Second pass: check const initializers, function bodies, & top-level statements
         for item in &module.items {
             match item {
+                TopLevelItem::Const(c) => {
+                    let expected = self.resolve_type(&c.ty);
+                    let actual = self.check_expr(&c.value);
+                    if !self.assign_compatible(&expected, &actual) {
+                        self.diagnostics.push(Diagnostic::error(
+                            "E0202",
+                            format!(
+                                "Type mismatch in const '{}': expected {:?}, found {:?}",
+                                c.name, expected, actual
+                            ),
+                            c.span,
+                        ));
+                    }
+                }
                 TopLevelItem::Function(f) => self.check_function(f),
                 TopLevelItem::Impl(imp) => {
                     for m in &imp.methods {
@@ -318,6 +343,38 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn assign_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        if expected.compatible_with(actual) {
+            return true;
+        }
+        if expected.is_integer() && actual.is_integer() {
+            return true;
+        }
+        if expected.is_float() && actual.is_float() {
+            return true;
+        }
+        false
+    }
+
+    fn register_std_fn(
+        &mut self,
+        imp: &ImportDecl,
+        ns: &str,
+        name: &str,
+        params: Vec<Type>,
+        ret: Type,
+    ) {
+        let sig = FuncSig { params, ret };
+        self.functions.insert(format!("{}.{}", ns, name), sig.clone());
+        if imp
+            .symbols
+            .as_ref()
+            .is_some_and(|syms| syms.contains(&name.to_string()))
+        {
+            self.functions.insert(name.to_string(), sig);
+        }
+    }
+
     fn register_import(&mut self, imp: &ImportDecl) {
         let joined = imp.path.join(".");
         let ns = imp
@@ -326,59 +383,116 @@ impl SemanticAnalyzer {
             .unwrap_or_else(|| imp.path.last().cloned().unwrap_or_default());
 
         match joined.as_str() {
+            "std.io" => {
+                self.register_std_fn(imp, &ns, "print", vec![Type::Unknown], Type::Void);
+                self.register_std_fn(imp, &ns, "println", vec![Type::Unknown], Type::Void);
+                self.register_std_fn(imp, &ns, "eprint", vec![Type::Unknown], Type::Void);
+                self.register_std_fn(imp, &ns, "print_int", vec![Type::I64], Type::Void);
+                self.register_std_fn(imp, &ns, "print_float", vec![Type::F64], Type::Void);
+                self.register_std_fn(imp, &ns, "read_line", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "flush", vec![], Type::Void);
+            }
             "std.math" => {
-                for name in ["sqrt", "pow", "sin", "cos", "tan", "floor", "ceil", "round"] {
-                    let sig = FuncSig {
-                        params: if name == "pow" {
-                            vec![Type::F64, Type::F64]
-                        } else {
-                            vec![Type::F64]
-                        },
-                        ret: Type::F64,
-                    };
-                    self.functions.insert(format!("{}.{}", ns, name), sig.clone());
-                    if imp.symbols.as_ref().is_some_and(|syms| syms.contains(&name.to_string())) {
-                        self.functions.insert(name.to_string(), sig);
-                    }
+                for c in ["PI", "E", "TAU"] {
+                    self.define_var(format!("{}.{}", ns, c), Type::F64, false, imp.span);
                 }
+                self.register_std_fn(imp, &ns, "abs", vec![Type::I64], Type::I64);
+                self.register_std_fn(imp, &ns, "fabs", vec![Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "min", vec![Type::I64, Type::I64], Type::I64);
+                self.register_std_fn(imp, &ns, "max", vec![Type::I64, Type::I64], Type::I64);
+                self.register_std_fn(imp, &ns, "clamp", vec![Type::I64, Type::I64, Type::I64], Type::I64);
+                self.register_std_fn(imp, &ns, "fmin", vec![Type::F64, Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "fmax", vec![Type::F64, Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "fclamp", vec![Type::F64, Type::F64, Type::F64], Type::F64);
+                for name in [
+                    "sqrt", "sin", "cos", "tan", "asin", "acos", "floor", "ceil", "round", "log",
+                    "log2", "log10", "exp",
+                ] {
+                    self.register_std_fn(imp, &ns, name, vec![Type::F64], Type::F64);
+                }
+                self.register_std_fn(imp, &ns, "pow", vec![Type::F64, Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "atan2", vec![Type::F64, Type::F64], Type::F64);
             }
             "std.mem" => {
-                self.functions.insert(
-                    format!("{}.alloc", ns),
-                    FuncSig {
-                        params: vec![Type::Usize],
-                        ret: Type::Pointer {
-                            mutable: true,
-                            inner: Box::new(Type::U8),
-                        },
-                    },
+                let mut_u8_ptr = Type::Pointer {
+                    mutable: true,
+                    inner: Box::new(Type::U8),
+                };
+                let const_u8_ptr = Type::Pointer {
+                    mutable: false,
+                    inner: Box::new(Type::U8),
+                };
+                self.register_std_fn(imp, &ns, "alloc", vec![Type::Usize], mut_u8_ptr.clone());
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "alloc_aligned",
+                    vec![Type::Usize, Type::Usize],
+                    mut_u8_ptr.clone(),
                 );
-                self.functions.insert(
-                    format!("{}.free", ns),
-                    FuncSig {
-                        params: vec![Type::Pointer {
-                            mutable: true,
-                            inner: Box::new(Type::U8),
-                        }],
-                        ret: Type::Void,
-                    },
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "realloc",
+                    vec![mut_u8_ptr.clone(), Type::Usize],
+                    mut_u8_ptr.clone(),
                 );
+                self.register_std_fn(imp, &ns, "free", vec![mut_u8_ptr.clone()], Type::Void);
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "copy",
+                    vec![mut_u8_ptr.clone(), const_u8_ptr, Type::Usize],
+                    Type::Void,
+                );
+                self.register_std_fn(imp, &ns, "zero", vec![mut_u8_ptr, Type::Usize], Type::Void);
             }
             "std.time" => {
-                self.functions.insert(
-                    format!("{}.now_ms", ns),
+                let mut instant_methods = HashMap::new();
+                instant_methods.insert(
+                    "now".to_string(),
                     FuncSig {
                         params: vec![],
+                        ret: Type::Struct("Instant".to_string()),
+                    },
+                );
+                instant_methods.insert(
+                    "elapsed_ns".to_string(),
+                    FuncSig {
+                        params: vec![Type::Pointer {
+                            mutable: false,
+                            inner: Box::new(Type::Struct("Instant".to_string())),
+                        }],
                         ret: Type::U64,
                     },
                 );
-                self.functions.insert(
-                    format!("{}.now_ns", ns),
+                instant_methods.insert(
+                    "elapsed_ms".to_string(),
                     FuncSig {
-                        params: vec![],
-                        ret: Type::U64,
+                        params: vec![Type::Pointer {
+                            mutable: false,
+                            inner: Box::new(Type::Struct("Instant".to_string())),
+                        }],
+                        ret: Type::F64,
                     },
                 );
+                self.structs.insert(
+                    "Instant".to_string(),
+                    StructInfo {
+                        fields: vec![("nanos".to_string(), Type::U64)],
+                        methods: instant_methods,
+                    },
+                );
+                self.functions.insert(
+                    "Instant::now".to_string(),
+                    FuncSig {
+                        params: vec![],
+                        ret: Type::Struct("Instant".to_string()),
+                    },
+                );
+                self.register_std_fn(imp, &ns, "now_ms", vec![], Type::U64);
+                self.register_std_fn(imp, &ns, "now_ns", vec![], Type::U64);
+                self.register_std_fn(imp, &ns, "sleep_ms", vec![Type::U64], Type::Void);
             }
             "std.hw" => {
                 for (name, ret) in [
@@ -399,35 +513,44 @@ impl SemanticAnalyzer {
                     ("gpu_temp_c", Type::F64),
                     ("cooler_fan_rpm", Type::U32),
                 ] {
-                    self.functions.insert(
-                        format!("{}.{}", ns, name),
-                        FuncSig {
-                            params: vec![],
-                            ret,
-                        },
-                    );
+                    self.register_std_fn(imp, &ns, name, vec![], ret);
                 }
             }
             "std.os" => {
-                for (name, ret) in [
-                    ("name", Type::Str),
-                    ("arch", Type::Str),
-                    ("hostname", Type::Str),
-                    ("exec", Type::I32),
-                    ("exec_output", Type::Str),
-                    ("env_get", Type::Str),
-                    ("exit", Type::Void),
-                ] {
-                    self.functions.insert(
-                        format!("{}.{}", ns, name),
-                        FuncSig {
-                            params: vec![],
-                            ret,
+                self.register_std_fn(imp, &ns, "name", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "arch", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "hostname", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "arg_count", vec![], Type::I32);
+                self.register_std_fn(imp, &ns, "arg", vec![Type::I32], Type::Str);
+                self.register_std_fn(imp, &ns, "exec", vec![Type::Str], Type::I32);
+                self.register_std_fn(imp, &ns, "exec_output", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "env_get", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "exit", vec![Type::I32], Type::Void);
+            }
+            "std.fs" => {
+                self.register_std_fn(imp, &ns, "exists", vec![Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "write_text", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "read_text", vec![Type::Str], Type::Str);
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "write_bytes",
+                    vec![
+                        Type::Str,
+                        Type::Pointer {
+                            mutable: false,
+                            inner: Box::new(Type::U8),
                         },
-                    );
-                }
+                        Type::Usize,
+                    ],
+                    Type::Bool,
+                );
+                self.register_std_fn(imp, &ns, "mkdir", vec![Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "remove", vec![Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "file_size", vec![Type::Str], Type::U64);
             }
             "std.gfx" => {
+                let canvas_ty = Type::Struct("Canvas".to_string());
                 self.structs.insert(
                     "Canvas".to_string(),
                     StructInfo {
@@ -439,45 +562,153 @@ impl SemanticAnalyzer {
                         methods: HashMap::new(),
                     },
                 );
-                self.functions.insert(
-                    format!("{}.create", ns),
-                    FuncSig {
-                        params: vec![Type::U32, Type::U32],
-                        ret: Type::Struct("Canvas".to_string()),
-                    },
+                self.register_std_fn(imp, &ns, "create", vec![Type::U32, Type::U32], canvas_ty.clone());
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "clear",
+                    vec![canvas_ty.clone(), Type::U8, Type::U8, Type::U8, Type::U8],
+                    Type::Void,
                 );
-                for name in ["clear", "set_pixel", "fill_rect", "draw_line", "draw_circle", "destroy"] {
-                    self.functions.insert(
-                        format!("{}.{}", ns, name),
-                        FuncSig {
-                            params: vec![],
-                            ret: Type::Void,
-                        },
-                    );
-                }
-                self.functions.insert(
-                    format!("{}.save_png", ns),
-                    FuncSig {
-                        params: vec![],
-                        ret: Type::Bool,
-                    },
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "set_pixel",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    Type::Void,
                 );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "get_pixel",
+                    vec![canvas_ty.clone(), Type::I32, Type::I32],
+                    Type::U32,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "fill_rect",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    Type::Void,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "draw_line",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    Type::Void,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "draw_circle",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    Type::Void,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "save_png",
+                    vec![canvas_ty.clone(), Type::Str],
+                    Type::Bool,
+                );
+                self.register_std_fn(imp, &ns, "destroy", vec![canvas_ty], Type::Void);
             }
             "std.sys" => {
-                self.functions.insert(
-                    format!("{}.rdtsc", ns),
-                    FuncSig {
-                        params: vec![],
-                        ret: Type::U64,
+                self.register_std_fn(imp, &ns, "rdtsc", vec![], Type::U64);
+                self.register_std_fn(imp, &ns, "cpu_pause", vec![], Type::Void);
+                self.register_std_fn(imp, &ns, "cpu_halt", vec![], Type::Void);
+                self.register_std_fn(imp, &ns, "cli", vec![], Type::Void);
+                self.register_std_fn(imp, &ns, "sti", vec![], Type::Void);
+                self.register_std_fn(imp, &ns, "volatile_read_u8", vec![Type::Usize], Type::U8);
+                self.register_std_fn(imp, &ns, "volatile_write_u8", vec![Type::Usize, Type::U8], Type::Void);
+                self.register_std_fn(imp, &ns, "volatile_read_u32", vec![Type::Usize], Type::U32);
+                self.register_std_fn(imp, &ns, "volatile_write_u32", vec![Type::Usize, Type::U32], Type::Void);
+                self.register_std_fn(imp, &ns, "volatile_read_u64", vec![Type::Usize], Type::U64);
+                self.register_std_fn(imp, &ns, "volatile_write_u64", vec![Type::Usize, Type::U64], Type::Void);
+            }
+            "std.str" => {
+                self.register_std_fn(imp, &ns, "len", vec![Type::Str], Type::Usize);
+                self.register_std_fn(imp, &ns, "is_empty", vec![Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "eq", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "concat", vec![Type::Str, Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "contains", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "starts_with", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "ends_with", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "slice", vec![Type::Str, Type::Usize, Type::Usize], Type::Str);
+                self.register_std_fn(imp, &ns, "index_of", vec![Type::Str, Type::Str], Type::I64);
+                self.register_std_fn(imp, &ns, "to_upper", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "to_lower", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "trim", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "from_int", vec![Type::I64], Type::Str);
+                self.register_std_fn(imp, &ns, "from_float", vec![Type::F64], Type::Str);
+                self.register_std_fn(imp, &ns, "to_int", vec![Type::Str], Type::I64);
+                self.register_std_fn(imp, &ns, "to_float", vec![Type::Str], Type::F64);
+            }
+            "std.rand" => {
+                self.register_std_fn(imp, &ns, "seed", vec![Type::U64], Type::Void);
+                self.register_std_fn(imp, &ns, "next_u64", vec![], Type::U64);
+                self.register_std_fn(imp, &ns, "range_i64", vec![Type::I64, Type::I64], Type::I64);
+                self.register_std_fn(imp, &ns, "next_f64", vec![], Type::F64);
+            }
+            "std.ai" => {
+                let model_ty = Type::Struct("AiModel".to_string());
+                self.structs.insert(
+                    "AiModel".to_string(),
+                    StructInfo {
+                        fields: vec![("id".to_string(), Type::U64)],
+                        methods: HashMap::new(),
                     },
                 );
-                self.functions.insert(
-                    format!("{}.cpu_pause", ns),
-                    FuncSig {
-                        params: vec![],
-                        ret: Type::Void,
-                    },
-                );
+                self.register_std_fn(imp, &ns, "create", vec![Type::Str], model_ty.clone());
+                self.register_std_fn(imp, &ns, "create_sized", vec![Type::Str, Type::Str], model_ty.clone());
+                self.register_std_fn(imp, &ns, "set_epochs", vec![model_ty.clone(), Type::I64], Type::Void);
+                self.register_std_fn(imp, &ns, "set_precision", vec![model_ty.clone(), Type::Str], Type::Void);
+                self.register_std_fn(imp, &ns, "set_system", vec![model_ty.clone(), Type::Str], Type::Void);
+                self.register_std_fn(imp, &ns, "train", vec![model_ty.clone(), Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "train_file", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "load", vec![Type::Str], model_ty.clone());
+                self.register_std_fn(imp, &ns, "ask", vec![model_ty.clone(), Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "ask_opts", vec![model_ty.clone(), Type::Str, Type::I64, Type::F64], Type::Str);
+                self.register_std_fn(imp, &ns, "info", vec![model_ty.clone()], Type::Str);
+                self.register_std_fn(imp, &ns, "free", vec![model_ty], Type::Void);
             }
             _ => {}
         }
@@ -586,6 +817,16 @@ impl SemanticAnalyzer {
         self.pop_scope();
     }
 
+    fn root_ident_name(expr: &Expr) -> Option<&str> {
+        match &expr.kind {
+            ExprKind::Ident(name) => Some(name.as_str()),
+            ExprKind::Field { object, .. } | ExprKind::Index { object, .. } => {
+                Self::root_ident_name(object)
+            }
+            _ => None,
+        }
+    }
+
     fn check_stmt(&mut self, stmt: &Stmt) {
         match &stmt.kind {
             StmtKind::Let {
@@ -597,7 +838,7 @@ impl SemanticAnalyzer {
                 let init_ty = self.check_expr(init);
                 let final_ty = if let Some(t) = ty {
                     let declared = self.resolve_type(t);
-                    if !declared.compatible_with(&init_ty) {
+                    if !self.assign_compatible(&declared, &init_ty) {
                         self.diagnostics.push(Diagnostic::error(
                             "E0202",
                             format!(
@@ -614,23 +855,26 @@ impl SemanticAnalyzer {
                 self.define_var(name.clone(), final_ty, *mutable, stmt.span);
             }
             StmtKind::Assign { target, value, .. } => {
-                if let ExprKind::Ident(name) = &target.kind {
-                    if let Some(sym) = self.lookup_var(name) {
-                        if !sym.mutable {
+                if let Some(root_name) = Self::root_ident_name(target) {
+                    if let Some(sym) = self.lookup_var(root_name) {
+                        if !sym.mutable && !matches!(sym.ty, Type::Pointer { mutable: true, .. }) {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E0203",
-                                    format!("Cannot assign to immutable variable '{}'", name),
+                                    format!("Cannot assign to immutable variable '{}'", root_name),
                                     stmt.span,
                                 )
-                                .with_hint(format!("Declare '{}' using `var` instead of `let`", name)),
+                                .with_hint(format!(
+                                    "Declare '{}' using `var` instead of `let`",
+                                    root_name
+                                )),
                             );
                         }
                     }
                 }
                 let lhs_ty = self.check_expr(target);
                 let rhs_ty = self.check_expr(value);
-                if !lhs_ty.compatible_with(&rhs_ty) {
+                if !self.assign_compatible(&lhs_ty, &rhs_ty) {
                     self.diagnostics.push(Diagnostic::error(
                         "E0204",
                         format!("Cannot assign {:?} to {:?}", rhs_ty, lhs_ty),
@@ -647,10 +891,13 @@ impl SemanticAnalyzer {
                     .map(|e| self.check_expr(e))
                     .unwrap_or(Type::Void);
                 if let Some(expected) = &self.current_return {
-                    if !expected.compatible_with(&actual) {
+                    if !self.assign_compatible(expected, &actual) {
                         self.diagnostics.push(Diagnostic::error(
                             "E0205",
-                            format!("Return type mismatch: expected {:?}, found {:?}", expected, actual),
+                            format!(
+                                "Return type mismatch: expected {:?}, found {:?}",
+                                expected, actual
+                            ),
                             stmt.span,
                         ));
                     }
@@ -693,9 +940,13 @@ impl SemanticAnalyzer {
                 iterable,
                 body,
             } => {
-                self.check_expr(iterable);
+                let iter_ty = self.check_expr(iterable);
+                let elem_ty = match iter_ty {
+                    Type::Array { inner, .. } | Type::Slice { inner } => *inner,
+                    _ => Type::I64,
+                };
                 self.push_scope();
-                self.define_var(var_name.clone(), Type::I64, false, stmt.span);
+                self.define_var(var_name.clone(), elem_ty, false, stmt.span);
                 let prev = self.in_loop;
                 self.in_loop = true;
                 for s in &body.stmts {
@@ -711,15 +962,26 @@ impl SemanticAnalyzer {
                 self.in_loop = prev;
             }
             StmtKind::Match { scrutinee, arms } => {
-                self.check_expr(scrutinee);
+                let scr_ty = self.check_expr(scrutinee);
                 for arm in arms {
                     if let Some(pat) = &arm.pattern {
-                        self.check_expr(pat);
+                        let pat_ty = self.check_expr(pat);
+                        if !self.assign_compatible(&scr_ty, &pat_ty) {
+                            self.diagnostics.push(Diagnostic::error(
+                                "E0217",
+                                format!(
+                                    "Match arm pattern type {:?} does not match scrutinee type {:?}",
+                                    pat_ty, scr_ty
+                                ),
+                                pat.span,
+                            ));
+                        }
                     }
                     self.check_stmt(&arm.body);
                 }
             }
             StmtKind::Defer(inner) => self.check_stmt(inner),
+            StmtKind::Block(block) => self.check_block(block),
             StmtKind::Unsafe(block) => {
                 let prev = self.in_unsafe;
                 self.in_unsafe = true;
@@ -750,6 +1012,38 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn validate_call_args(&mut self, sig: &FuncSig, args: &[Expr], arg_tys: &[Type], span: Span, skip_self: bool) {
+        let expected_params = if skip_self && !sig.params.is_empty() {
+            &sig.params[1..]
+        } else {
+            &sig.params[..]
+        };
+        if expected_params.len() != arg_tys.len() {
+            self.diagnostics.push(Diagnostic::error(
+                "E0216",
+                format!(
+                    "Expected {} argument(s), found {}",
+                    expected_params.len(),
+                    arg_tys.len()
+                ),
+                span,
+            ));
+            return;
+        }
+        for ((expected, actual), arg_expr) in expected_params.iter().zip(arg_tys.iter()).zip(args.iter()) {
+            if !self.assign_compatible(expected, actual) {
+                self.diagnostics.push(Diagnostic::error(
+                    "E0202",
+                    format!(
+                        "Argument type mismatch: expected {:?}, found {:?}",
+                        expected, actual
+                    ),
+                    arg_expr.span,
+                ));
+            }
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Type {
         match &expr.kind {
             ExprKind::Int(_) => Type::I64,
@@ -776,14 +1070,45 @@ impl SemanticAnalyzer {
                     Type::Unknown
                 }
             }
+            ExprKind::Path(segments) => {
+                if segments.len() == 2 {
+                    let type_name = &segments[0];
+                    let member = &segments[1];
+                    if let Some(variants) = self.enums.get(type_name) {
+                        if variants.contains(member) {
+                            return Type::Enum(type_name.clone());
+                        }
+                        self.diagnostics.push(Diagnostic::error(
+                            "E0218",
+                            format!("Enum '{}' has no variant '{}'", type_name, member),
+                            expr.span,
+                        ));
+                        return Type::Enum(type_name.clone());
+                    }
+                    let qualified = format!("{}::{}", type_name, member);
+                    if let Some(sig) = self.functions.get(&qualified) {
+                        return sig.ret.clone();
+                    }
+                    if let Some(info) = self.structs.get(type_name) {
+                        if let Some(sig) = info.methods.get(member) {
+                            return sig.ret.clone();
+                        }
+                    }
+                }
+                Type::Unknown
+            }
             ExprKind::Binary { op, left, right } => {
                 let lt = self.check_expr(left);
                 let rt = self.check_expr(right);
                 match op {
-                    BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-                        Type::Bool
-                    }
-                    BinaryOp::And | BinaryOp::Or => Type::Bool,
+                    BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::And
+                    | BinaryOp::Or => Type::Bool,
                     _ => {
                         if !lt.compatible_with(&rt) && !(lt.is_numeric() && rt.is_numeric()) {
                             self.diagnostics.push(Diagnostic::error(
@@ -819,33 +1144,89 @@ impl SemanticAnalyzer {
                         mutable: false,
                         inner: Box::new(inner),
                     },
+                    UnaryOp::AddrOfMut => {
+                        if let ExprKind::Ident(name) = &operand.kind {
+                            if let Some(sym) = self.lookup_var(name) {
+                                if !sym.mutable {
+                                    self.diagnostics.push(Diagnostic::error(
+                                        "E0203",
+                                        format!("Cannot take mutable reference `&mut {}` to immutable binding", name),
+                                        expr.span,
+                                    ));
+                                }
+                            }
+                        }
+                        Type::Pointer {
+                            mutable: true,
+                            inner: Box::new(inner),
+                        }
+                    }
                     UnaryOp::Not => Type::Bool,
                     _ => inner,
                 }
             }
             ExprKind::Call { callee, args } => {
-                for a in args {
-                    self.check_expr(a);
-                }
+                let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(a)).collect();
                 match &callee.kind {
-                    ExprKind::Ident(name) => self
-                        .functions
-                        .get(name)
-                        .map(|f| f.ret.clone())
-                        .unwrap_or(Type::Unknown),
+                    ExprKind::Ident(name) => {
+                        if let Some(sig) = self.functions.get(name).cloned() {
+                            if !matches!(name.as_str(), "print" | "println" | "eprint") {
+                                self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                            }
+                            return sig.ret;
+                        }
+                        self.diagnostics.push(Diagnostic::error(
+                            "E0208",
+                            format!("Undefined function '{}'", name),
+                            callee.span,
+                        ));
+                        Type::Unknown
+                    }
+                    ExprKind::Path(segments) if segments.len() == 2 => {
+                        let qualified = format!("{}::{}", segments[0], segments[1]);
+                        if let Some(sig) = self.functions.get(&qualified).cloned() {
+                            self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                            return sig.ret;
+                        }
+                        if let Some(sig) = self
+                            .structs
+                            .get(&segments[0])
+                            .and_then(|info| info.methods.get(&segments[1]))
+                            .cloned()
+                        {
+                            self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                            return sig.ret;
+                        }
+                        Type::Unknown
+                    }
                     ExprKind::Field { object, field } => {
                         if let ExprKind::Ident(mod_name) = &object.kind {
                             let qualified = format!("{}.{}", mod_name, field);
-                            if let Some(sig) = self.functions.get(&qualified) {
-                                return sig.ret.clone();
+                            if let Some(sig) = self.functions.get(&qualified).cloned() {
+                                if !matches!(field.as_str(), "print" | "println" | "eprint") {
+                                    self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                                }
+                                return sig.ret;
                             }
                         }
                         let obj_ty = self.check_expr(object);
-                        if let Type::Struct(s_name) = obj_ty {
-                            if let Some(info) = self.structs.get(&s_name) {
-                                if let Some(sig) = info.methods.get(field) {
-                                    return sig.ret.clone();
-                                }
+                        let s_name = match obj_ty {
+                            Type::Struct(n) => Some(n),
+                            Type::Pointer { inner, .. } => match *inner {
+                                Type::Struct(n) => Some(n),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(name) = s_name {
+                            if let Some(sig) = self
+                                .structs
+                                .get(&name)
+                                .and_then(|info| info.methods.get(field))
+                                .cloned()
+                            {
+                                self.validate_call_args(&sig, args, &arg_tys, expr.span, true);
+                                return sig.ret;
                             }
                         }
                         Type::Unknown
@@ -854,6 +1235,12 @@ impl SemanticAnalyzer {
                 }
             }
             ExprKind::Field { object, field } => {
+                if let ExprKind::Ident(mod_name) = &object.kind {
+                    let qualified = format!("{}.{}", mod_name, field);
+                    if let Some(sym) = self.lookup_var(&qualified) {
+                        return sym.ty.clone();
+                    }
+                }
                 let obj_ty = self.check_expr(object);
                 let s_name = match obj_ty {
                     Type::Struct(n) => Some(n),
@@ -876,22 +1263,51 @@ impl SemanticAnalyzer {
             }
             ExprKind::Index { object, index } => {
                 let obj_ty = self.check_expr(object);
-                self.check_expr(index);
+                let idx_ty = self.check_expr(index);
+                if !idx_ty.is_integer() && !matches!(idx_ty, Type::Unknown) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0209",
+                        format!("Array index must be an integer, found {:?}", idx_ty),
+                        index.span,
+                    ));
+                }
                 match obj_ty {
                     Type::Array { inner, .. } | Type::Slice { inner } => *inner,
+                    Type::Str => Type::U8,
                     _ => Type::Unknown,
                 }
             }
             ExprKind::StructInit { name, fields } => {
-                for (_, val) in fields {
-                    self.check_expr(val);
-                }
-                if !self.structs.contains_key(name) {
+                let info = self.structs.get(name).cloned();
+                if info.is_none() {
                     self.diagnostics.push(Diagnostic::error(
                         "E0211",
                         format!("Unknown struct '{}'", name),
                         expr.span,
                     ));
+                }
+                for (fname, val) in fields {
+                    let val_ty = self.check_expr(val);
+                    if let Some(ref sinfo) = info {
+                        if let Some((_, f_ty)) = sinfo.fields.iter().find(|(n, _)| n == fname) {
+                            if !self.assign_compatible(f_ty, &val_ty) {
+                                self.diagnostics.push(Diagnostic::error(
+                                    "E0202",
+                                    format!(
+                                        "Field '{}' on '{}' expects {:?}, found {:?}",
+                                        fname, name, f_ty, val_ty
+                                    ),
+                                    val.span,
+                                ));
+                            }
+                        } else {
+                            self.diagnostics.push(Diagnostic::error(
+                                "E0215",
+                                format!("Struct '{}' has no field named '{}'", name, fname),
+                                val.span,
+                            ));
+                        }
+                    }
                 }
                 Type::Struct(name.clone())
             }
@@ -905,9 +1321,25 @@ impl SemanticAnalyzer {
                     inner: Box::new(elem_ty),
                 }
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                let elem_ty = self.check_expr(value);
+                Type::Array {
+                    size: *count,
+                    inner: Box::new(elem_ty),
+                }
+            }
             ExprKind::Range { start, end, .. } => {
-                self.check_expr(start);
-                self.check_expr(end);
+                let st = self.check_expr(start);
+                let et = self.check_expr(end);
+                if (!st.is_integer() && !matches!(st, Type::Unknown))
+                    || (!et.is_integer() && !matches!(et, Type::Unknown))
+                {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0209",
+                        "Range bounds must be integers",
+                        expr.span,
+                    ));
+                }
                 Type::Unknown
             }
             ExprKind::Cast { target_ty, expr } => {
@@ -940,6 +1372,53 @@ x = 20
         let module = Parser::new(tokens).parse_module().unwrap();
         let res = SemanticAnalyzer::new().analyze(&module, None, None);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_pointer_deref_inside_match_block() {
+        let src = r#"
+package app.main
+func main() -> i32 {
+    let x: i64 = 5
+    let p: *i64 = &x
+    match x {
+        case 5 => {
+            let y = *p
+        }
+        default => {}
+    }
+    return 0
+}
+"#;
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let module = Parser::new(tokens).parse_module().unwrap();
+        let res = SemanticAnalyzer::new().analyze(&module, None, None);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn validates_stdlib_calls_and_paths() {
+        let src = r#"
+package app.main
+import std.time
+import std.str
+import std.fs
+import std.rand
+
+func main() -> i32 {
+    let inst = Instant::now()
+    let s = str.concat("hello ", "world")
+    let n = str.len(s)
+    rand.seed(42)
+    let r = rand.range_i64(1, 10)
+    let ok = fs.exists(".")
+    return 0
+}
+"#;
+        let tokens = Lexer::new(src).tokenize().unwrap();
+        let module = Parser::new(tokens).parse_module().unwrap();
+        let res = SemanticAnalyzer::new().analyze(&module, None, None);
+        assert!(res.is_ok(), "unexpected sema errors: {:?}", res);
     }
 
     #[test]

@@ -8,6 +8,7 @@ extern "C" func lityx_rt_print_i64(val: i64) -> void
 extern "C" func lityx_rt_print_f64(val: f64) -> void
 extern "C" func lityx_rt_print_bool(val: bool) -> void
 extern "C" func lityx_rt_eprint_str(ptr: *u8, len: usize) -> void
+extern "C" func lityx_rt_read_line() -> str
 extern "C" func lityx_rt_flush_stdout() -> void
 
 public func print(text: str) -> void {
@@ -28,6 +29,10 @@ public func print_int(value: i64) -> void {
 
 public func print_float(value: f64) -> void {
     lityx_rt_print_f64(value)
+}
+
+public func read_line() -> str {
+    return lityx_rt_read_line()
 }
 
 public func flush() -> void {

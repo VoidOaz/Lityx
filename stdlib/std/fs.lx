@@ -4,7 +4,9 @@ package std.fs
 
 extern "C" func lityx_rt_fs_exists(path_ptr: *u8, path_len: usize) -> bool
 extern "C" func lityx_rt_fs_write_text(path_ptr: *u8, path_len: usize, data_ptr: *u8, data_len: usize) -> bool
+extern "C" func lityx_rt_fs_write_bytes(path_ptr: *u8, path_len: usize, data_ptr: *u8, data_len: usize) -> bool
 extern "C" func lityx_rt_fs_read_text(path_ptr: *u8, path_len: usize) -> str
+extern "C" func lityx_rt_fs_mkdir(path_ptr: *u8, path_len: usize) -> bool
 extern "C" func lityx_rt_fs_remove(path_ptr: *u8, path_len: usize) -> bool
 extern "C" func lityx_rt_fs_file_size(path_ptr: *u8, path_len: usize) -> u64
 
@@ -16,8 +18,16 @@ public func write_text(path: str, data: str) -> bool {
     return lityx_rt_fs_write_text(path.ptr, path.len, data.ptr, data.len)
 }
 
+public func write_bytes(path: str, ptr: *u8, len: usize) -> bool {
+    return lityx_rt_fs_write_bytes(path.ptr, path.len, ptr, len)
+}
+
 public func read_text(path: str) -> str {
     return lityx_rt_fs_read_text(path.ptr, path.len)
+}
+
+public func mkdir(path: str) -> bool {
+    return lityx_rt_fs_mkdir(path.ptr, path.len)
 }
 
 public func remove(path: str) -> bool {

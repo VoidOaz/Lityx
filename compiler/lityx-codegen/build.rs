@@ -5,6 +5,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../cpp/llvm_backend.cpp");
     println!("cargo:rerun-if-changed=../../runtime/lityx_rt.hpp");
     println!("cargo:rerun-if-changed=../../runtime/lityx_rt.cpp");
+    println!("cargo:rerun-if-changed=../../runtime/lityx_ai.hpp");
+    println!("cargo:rerun-if-changed=../../runtime/lityx_ai.cpp");
 
     let llvm_cxxflags = Command::new("llvm-config")
         .arg("--cxxflags")
@@ -17,12 +19,20 @@ fn main() {
         .expect("llvm-config --libs failed");
 
     let mut build = cc::Build::new();
-    build.cpp(true).std("c++17").file("../cpp/llvm_backend.cpp").file("../../runtime/lityx_rt.cpp");
+    build
+        .cpp(true)
+        .std("c++17")
+        .file("../cpp/llvm_backend.cpp")
+        .file("../../runtime/lityx_rt.cpp")
+        .file("../../runtime/lityx_ai.cpp");
 
     for flag in String::from_utf8_lossy(&llvm_cxxflags.stdout).split_whitespace() {
         build.flag(flag);
     }
     build.compile("lityx_llvm_backend");
+
+    #[cfg(target_os = "linux")]
+    println!("cargo:rustc-link-lib=dl");
 
     for flag in String::from_utf8_lossy(&llvm_ldflags.stdout).split_whitespace() {
         if let Some(lib) = flag.strip_prefix("-l") {

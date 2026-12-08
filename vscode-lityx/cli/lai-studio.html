@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LAI Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23000000' stroke='%232563eb' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='13' fill='%233b82f6'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #000000;
+      --sidebar-bg: #060608;
+      --surface: #0e0e12;
+      --surface-hover: #16161c;
+      --border: #1e1e26;
+      --border-strong: #2b2b36;
+      --text: #ffffff;
+      --text-muted: #a1a1aa;
+      --text-dim: #71717a;
+      --blue: #2563eb;
+      --blue-bright: #3b82f6;
+      --blue-glow: rgba(59, 130, 246, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      width: 100vw;
+      height: 100vh;
+      background: var(--bg);
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      width: 272px;
+      min-width: 272px;
+      height: 100%;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      user-select: none;
+    }
+
+    .brand-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 6px 14px 6px;
+    }
+
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--blue-bright);
+      box-shadow: 0 0 12px var(--blue-glow);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+
+    .new-chat-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #101016;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .new-chat-btn:hover {
+      background: #181822;
+      border-color: #3f3f4e;
+    }
+
+    .new-chat-btn svg {
+      width: 16px;
+      height: 16px;
+      stroke: var(--text);
+      flex-shrink: 0;
+    }
+
+    .history-label {
+      margin-top: 18px;
+      margin-bottom: 8px;
+      padding: 0 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+
+    .history-list {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-right: 2px;
+    }
+
+    .history-list::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    .history-list::-webkit-scrollbar-thumb {
+      background: #23232d;
+      border-radius: 4px;
+    }
+
+    .history-empty {
+      padding: 12px 8px;
+      font-size: 12.5px;
+      color: var(--text-dim);
+    }
+
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 13px;
+      border: 1px solid transparent;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .history-item:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .history-item.active {
+      background: #14141d;
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .history-item-title {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .history-delete-btn {
+      opacity: 0;
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 4px;
+      transition: opacity 0.12s ease, color 0.12s ease;
+    }
+
+    .history-item:hover .history-delete-btn {
+      opacity: 1;
+    }
+
+    .history-delete-btn:hover {
+      color: #f87171;
+    }
+
+    .sidebar-footer {
+      margin-top: 12px;
+      padding: 10px 10px 4px 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .model-badge-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .model-badge-spec {
+      font-size: 11px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Main Workspace */
+    .main-area {
+      flex: 1;
+      height: 100%;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      min-width: 0;
+    }
+
+    .chat-viewport {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 28px 24px 16px 24px;
+    }
+
+    .chat-viewport::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .chat-viewport::-webkit-scrollbar-thumb {
+      background: #22222b;
+      border-radius: 6px;
+    }
+
+    /* Centered Welcome State */
+    .welcome-screen {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 10px;
+    }
+
+    .welcome-screen.hidden {
+      display: none;
+    }
+
+    .welcome-title {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--text);
+    }
+
+    .welcome-subtitle {
+      font-size: 15px;
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+
+    /* Messages Stream */
+    .messages-container {
+      width: 100%;
+      max-width: 800px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      padding-bottom: 12px;
+    }
+
+    .messages-container.hidden {
+      display: none;
+    }
+
+    .msg-row {
+      display: flex;
+      width: 100%;
+    }
+
+    .msg-row.user {
+      justify-content: flex-end;
+    }
+
+    .msg-row.assistant {
+      justify-content: flex-start;
+    }
+
+    .msg-bubble-user {
+      max-width: 78%;
+      background: #141419;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 16px 16px 4px 16px;
+      font-size: 15px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-assistant-wrap {
+      max-width: 92%;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 4px 2px;
+    }
+
+    .thinking-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 2px;
+    }
+
+    .thinking-indicator.hidden {
+      display: none;
+    }
+
+    .blue-orb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #60a5fa, #2563eb 68%, #1d4ed8);
+      box-shadow: 0 0 18px var(--blue-glow);
+      animation: laiOrbPulse 1.35s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes laiOrbPulse {
+      0%, 100% {
+        transform: scale(0.76);
+        box-shadow: 0 0 10px rgba(59, 130, 246, 0.35);
+      }
+      50% {
+        transform: scale(1.20);
+        box-shadow: 0 0 24px rgba(59, 130, 246, 0.78);
+      }
+    }
+
+    .thinking-text {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+
+    .assistant-text {
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .assistant-text.streaming::after {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      margin-left: 6px;
+      border-radius: 50%;
+      background: var(--blue-bright);
+      vertical-align: middle;
+      animation: cursorBlink 0.75s ease-in-out infinite;
+    }
+
+    @keyframes cursorBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    /* Bottom Composer */
+    .composer-outer {
+      width: 100%;
+      padding: 12px 24px 22px 24px;
+      background: linear-gradient(to top, #000000 72%, rgba(0, 0, 0, 0));
+    }
+
+    .composer-box {
+      width: 100%;
+      max-width: 800px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 10px 10px 10px 16px;
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+      cursor: text;
+    }
+
+    .composer-box:focus-within {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
+    }
+
+    .composer-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 15px;
+      line-height: 1.5;
+      resize: none;
+      min-height: 24px;
+      max-height: 180px;
+      padding: 4px 0;
+    }
+
+    .composer-input::placeholder {
+      color: var(--text-dim);
+    }
+
+    .send-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--blue);
+      border: none;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    .send-btn:hover:not(:disabled) {
+      background: var(--blue-bright);
+    }
+
+    .send-btn:active:not(:disabled) {
+      transform: scale(0.95);
+    }
+
+    .send-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .send-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: #ffffff;
+      stroke-width: 2.2;
+      fill: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-bar">
+        <span class="brand-dot"></span>
+        <span class="brand-title">LAI Studio</span>
+      </div>
+
+      <button id="newChatBtn" class="new-chat-btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span>Yeni Sohbet</span>
+      </button>
+
+      <div class="history-label">Geçmiş Sohbetler</div>
+      <div id="historyList" class="history-list"></div>
+
+      <div class="sidebar-footer">
+        <div id="modelFileLabel" class="model-badge-name">model.lai</div>
+        <div id="modelSpecLabel" class="model-badge-spec">Yükleniyor...</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div id="chatViewport" class="chat-viewport">
+        <section id="welcomeScreen" class="welcome-screen">
+          <h1 class="welcome-title">LAI Studio Test Ortamı</h1>
+          <p id="welcomeSubtitle" class="welcome-subtitle">model.lai Modeli Test Aşamasında.</p>
+        </section>
+
+        <section id="messagesContainer" class="messages-container hidden"></section>
+      </div>
+
+      <div class="composer-outer">
+        <div id="composerBox" class="composer-box">
+          <textarea
+            id="promptInput"
+            class="composer-input"
+            rows="1"
+            placeholder="Bir mesaj yazın..."
+            autofocus
+          ></textarea>
+          <button id="sendBtn" class="send-btn" type="button" title="Gönder" disabled>
+            <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const params = new URLSearchParams(window.location.search);
+      const TOKEN = params.get('token') || '';
+      const apiUrl = (path) => `${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(TOKEN)}`;
+
+      const newChatBtn = document.getElementById('newChatBtn');
+      const historyList = document.getElementById('historyList');
+      const modelFileLabel = document.getElementById('modelFileLabel');
+      const modelSpecLabel = document.getElementById('modelSpecLabel');
+      const chatViewport = document.getElementById('chatViewport');
+      const welcomeScreen = document.getElementById('welcomeScreen');
+      const welcomeSubtitle = document.getElementById('welcomeSubtitle');
+      const messagesContainer = document.getElementById('messagesContainer');
+      const composerBox = document.getElementById('composerBox');
+      const promptInput = document.getElementById('promptInput');
+      const sendBtn = document.getElementById('sendBtn');
+
+      let chats = [];
+      let activeChatId = null;
+      let isGenerating = false;
+
+      // Lifecycle SSE + shutdown beacon when desktop window closes
+      let eventSource = null;
+      function connectLifecycle() {
+        try {
+          eventSource = new EventSource(apiUrl('/api/events'));
+        } catch {}
+      }
+      connectLifecycle();
+
+      const hbTimer = setInterval(() => {
+        fetch(apiUrl('/api/heartbeat'), { method: 'POST' }).catch(() => {});
+      }, 2000);
+
+      let shutdownSent = false;
+      function notifyShutdown() {
+        if (shutdownSent) return;
+        shutdownSent = true;
+        clearInterval(hbTimer);
+        if (eventSource) {
+          try { eventSource.close(); } catch {}
+        }
+        try {
+          navigator.sendBeacon(apiUrl('/api/shutdown'), '1');
+        } catch {}
+      }
+      window.addEventListener('beforeunload', notifyShutdown);
+      window.addEventListener('pagehide', notifyShutdown);
+
+      function uid() {
+        return 'c_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      }
+
+      function getActiveChat() {
+        return chats.find((c) => c.id === activeChatId) || null;
+      }
+
+      async function persistChats() {
+        try {
+          await fetch(apiUrl('/api/chats'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chats }),
+          });
+        } catch {}
+      }
+
+      function renderHistory() {
+        historyList.innerHTML = '';
+        if (chats.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'history-empty';
+          empty.textContent = 'Henüz sohbet yok';
+          historyList.appendChild(empty);
+          return;
+        }
+        for (const chat of chats) {
+          const item = document.createElement('div');
+          item.className = 'history-item' + (chat.id === activeChatId ? ' active' : '');
+
+          const title = document.createElement('span');
+          title.className = 'history-item-title';
+          title.textContent = chat.title || 'Yeni Sohbet';
+
+          const del = document.createElement('button');
+          del.className = 'history-delete-btn';
+          del.type = 'button';
+          del.title = 'Sohbeti sil';
+          del.textContent = '×';
+          del.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            if (isGenerating && chat.id === activeChatId) return;
+            chats = chats.filter((c) => c.id !== chat.id);
+            if (activeChatId === chat.id) {
+              activeChatId = null;
+              renderMessages();
+            }
+            renderHistory();
+            await persistChats();
+          });
+
+          item.appendChild(title);
+          item.appendChild(del);
+          item.addEventListener('click', () => {
+            if (isGenerating) return;
+            activeChatId = chat.id;
+            renderHistory();
+            renderMessages();
+          });
+          historyList.appendChild(item);
+        }
+      }
+
+      function createAssistantElements(initialText = '', showThinking = false) {
+        const row = document.createElement('div');
+        row.className = 'msg-row assistant';
+
+        const wrap = document.createElement('div');
+        wrap.className = 'msg-assistant-wrap';
+
+        const thinking = document.createElement('div');
+        thinking.className = 'thinking-indicator' + (showThinking ? '' : ' hidden');
+
+        const orb = document.createElement('div');
+        orb.className = 'blue-orb';
+
+        const thinkLabel = document.createElement('span');
+        thinkLabel.className = 'thinking-text';
+        thinkLabel.textContent = 'Düşünüyor...';
+
+        thinking.appendChild(orb);
+        thinking.appendChild(thinkLabel);
+
+        const textEl = document.createElement('div');
+        textEl.className = 'assistant-text';
+        textEl.textContent = initialText;
+
+        wrap.appendChild(thinking);
+        wrap.appendChild(textEl);
+        row.appendChild(wrap);
+        return { row, thinking, thinkLabel, textEl };
+      }
+
+      function scrollToBottom() {
+        chatViewport.scrollTop = chatViewport.scrollHeight;
+      }
+
+      function renderMessages() {
+        const chat = getActiveChat();
+        messagesContainer.innerHTML = '';
+        if (!chat || chat.messages.length === 0) {
+          welcomeScreen.classList.remove('hidden');
+          messagesContainer.classList.add('hidden');
+          return;
+        }
+        welcomeScreen.classList.add('hidden');
+        messagesContainer.classList.remove('hidden');
+
+        for (const msg of chat.messages) {
+          if (msg.role === 'user') {
+            const row = document.createElement('div');
+            row.className = 'msg-row user';
+            const bubble = document.createElement('div');
+            bubble.className = 'msg-bubble-user';
+            bubble.textContent = msg.content;
+            row.appendChild(bubble);
+            messagesContainer.appendChild(row);
+          } else {
+            const { row } = createAssistantElements(msg.content, false);
+            messagesContainer.appendChild(row);
+          }
+        }
+        scrollToBottom();
+      }
+
+      function autoResizeTextarea() {
+        promptInput.style.height = 'auto';
+        promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
+        sendBtn.disabled = isGenerating || promptInput.value.trim().length === 0;
+      }
+
+      composerBox.addEventListener('click', () => {
+        promptInput.focus();
+      });
+
+      promptInput.addEventListener('input', autoResizeTextarea);
+
+      promptInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          if (!isGenerating && promptInput.value.trim().length > 0) {
+            sendMessage();
+          }
+        }
+      });
+
+      sendBtn.addEventListener('click', () => {
+        if (!isGenerating && promptInput.value.trim().length > 0) {
+          sendMessage();
+        }
+      });
+
+      newChatBtn.addEventListener('click', () => {
+        if (isGenerating) return;
+        activeChatId = null;
+        renderHistory();
+        renderMessages();
+        promptInput.focus();
+      });
+
+      async function sendMessage() {
+        const text = promptInput.value.trim();
+        if (!text || isGenerating) return;
+
+        isGenerating = true;
+        promptInput.value = '';
+        autoResizeTextarea();
+
+        let chat = getActiveChat();
+        if (!chat) {
+          chat = {
+            id: uid(),
+            title: text.length > 42 ? text.slice(0, 42) + '...' : text,
+            updatedAt: Date.now(),
+            messages: [],
+          };
+          chats.unshift(chat);
+          activeChatId = chat.id;
+        }
+        chat.messages.push({ role: 'user', content: text });
+        chat.updatedAt = Date.now();
+
+        // Hide welcome screen immediately on message send
+        welcomeScreen.classList.add('hidden');
+        messagesContainer.classList.remove('hidden');
+
+        // Append user bubble
+        const uRow = document.createElement('div');
+        uRow.className = 'msg-row user';
+        const uBubble = document.createElement('div');
+        uBubble.className = 'msg-bubble-user';
+        uBubble.textContent = text;
+        uRow.appendChild(uBubble);
+        messagesContainer.appendChild(uRow);
+
+        // Append AI thinking + streaming slot
+        const { row: aRow, thinking, textEl } = createAssistantElements('', true);
+        messagesContainer.appendChild(aRow);
+        scrollToBottom();
+        renderHistory();
+
+        // Smooth character-level animation queue driven by real incoming stream tokens
+        const charQueue = [];
+        let streamFinished = false;
+        let renderedText = '';
+        let rafActive = false;
+        let lastFrameTime = 0;
+
+        const finishRenderLoop = () => {
+          textEl.classList.remove('streaming');
+          chat.messages.push({ role: 'assistant', content: renderedText || '(Yanıt üretilemedi)' });
+          chat.updatedAt = Date.now();
+          persistChats();
+          isGenerating = false;
+          autoResizeTextarea();
+          promptInput.focus();
+        };
+
+        const pumpChars = (now) => {
+          if (charQueue.length > 0) {
+            // Pace fast models gently (~14ms/char) so text animates smoothly rather than flashing;
+            // slow models drain immediately at hardware token speed.
+            if (!lastFrameTime || (now - lastFrameTime) >= 14) {
+              const step = charQueue.length > 180 ? 3 : 1;
+              for (let i = 0; i < step && charQueue.length > 0; i++) {
+                renderedText += charQueue.shift();
+              }
+              textEl.textContent = renderedText;
+              lastFrameTime = now;
+              scrollToBottom();
+            }
+            requestAnimationFrame(pumpChars);
+          } else if (!streamFinished) {
+            rafActive = false;
+          } else {
+            rafActive = false;
+            finishRenderLoop();
+          }
+        };
+
+        const ensurePump = () => {
+          if (!rafActive) {
+            rafActive = true;
+            requestAnimationFrame(pumpChars);
+          }
+        };
+
+        try {
+          const priorHistory = chat.messages
+            .slice(Math.max(0, chat.messages.length - 9), Math.max(0, chat.messages.length - 1))
+            .map((m) => ({ role: m.role, content: m.content }));
+          const resp = await fetch(apiUrl('/api/chat'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt: text, history: priorHistory }),
+          });
+          if (!resp.ok || !resp.body) {
+            throw new Error('Model yanıt sunucusuna ulaşılamadı.');
+          }
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let sseBuf = '';
+
+          const handleEvent = (evName, dataStr) => {
+            if (evName === 'start') {
+              thinking.classList.add('hidden');
+              textEl.classList.add('streaming');
+            } else if (evName === 'token') {
+              if (!thinking.classList.contains('hidden')) {
+                thinking.classList.add('hidden');
+                textEl.classList.add('streaming');
+              }
+              const payload = JSON.parse(dataStr);
+              if (payload.piece) {
+                for (const ch of payload.piece) {
+                  charQueue.push(ch);
+                }
+                ensurePump();
+              }
+            } else if (evName === 'error') {
+              thinking.classList.add('hidden');
+              const payload = JSON.parse(dataStr);
+              for (const ch of ('Hata: ' + (payload.message || 'Bilinmeyen hata'))) {
+                charQueue.push(ch);
+              }
+              ensurePump();
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            sseBuf += decoder.decode(value, { stream: true });
+            let sep;
+            while ((sep = sseBuf.indexOf('\n\n')) >= 0) {
+              const block = sseBuf.slice(0, sep);
+              sseBuf = sseBuf.slice(sep + 2);
+              let evName = 'message';
+              let dataLines = [];
+              for (const line of block.split('\n')) {
+                if (line.startsWith('event:')) evName = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+              }
+              if (dataLines.length > 0) {
+                handleEvent(evName, dataLines.join('\n'));
+              }
+            }
+          }
+          streamFinished = true;
+          if (charQueue.length === 0 && !rafActive) {
+            thinking.classList.add('hidden');
+            finishRenderLoop();
+          } else {
+            ensurePump();
+          }
+        } catch (err) {
+          thinking.classList.add('hidden');
+          renderedText = 'Hata: ' + (err && err.message ? err.message : 'Bağlantı kesildi');
+          textEl.textContent = renderedText;
+          streamFinished = true;
+          finishRenderLoop();
+        }
+      }
+
+      async function init() {
+        try {
+          const [metaRes, chatsRes] = await Promise.all([
+            fetch(apiUrl('/api/meta')),
+            fetch(apiUrl('/api/chats')),
+          ]);
+          if (metaRes.ok) {
+            const meta = await metaRes.json();
+            const fileName = meta.fileName || 'model.lai';
+            modelFileLabel.textContent = fileName;
+            welcomeSubtitle.textContent = `${fileName} Modeli Test Aşamasında.`;
+            modelSpecLabel.textContent = `${meta.nLayers}L • d=${meta.dModel} • ${meta.params} params • ${meta.precision}`;
+            document.title = `LAI Studio — ${fileName}`;
+          }
+          if (chatsRes.ok) {
+            const data = await chatsRes.json();
+            chats = Array.isArray(data.chats) ? data.chats : [];
+          }
+        } catch {}
+        renderHistory();
+        renderMessages();
+        promptInput.focus();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

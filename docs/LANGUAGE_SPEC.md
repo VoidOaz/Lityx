@@ -56,11 +56,15 @@ union Reg64 {
 ## 3. Standard Library Modules
 
 - **`std.io`**: `print`, `println`, `eprint`, `print_int`, `print_float`, `read_line`, `flush`
-- **`std.math`**: `abs`, `fabs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `tan`, `floor`, `ceil`, `round`, `PI`, `E`, `TAU`
-- **`std.mem`**: `alloc`, `alloc_aligned`, `realloc`, `free`, `copy`, `zero`, `volatile_read`, `volatile_write`
-- **`std.sys`**: Low-level CPU/MMIO/Port I/O primitives (`rdtsc`, `port_in8`, `port_out8`, `cpu_halt`, `cpu_pause`)
+- **`std.math`**: `abs`, `fabs`, `min`, `max`, `clamp`, `fmin`, `fmax`, `fclamp`, `sqrt`, `pow`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`, `floor`, `ceil`, `round`, `log`, `log2`, `log10`, `exp`, `PI`, `E`, `TAU`
+- **`std.mem`**: `alloc`, `alloc_aligned`, `realloc`, `free`, `copy`, `zero`
+- **`std.sys`**: Low-level CPU/MMIO primitives (`rdtsc`, `cpu_pause`, `cpu_halt`, `cli`, `sti`, `volatile_read_u8/u32/u64`, `volatile_write_u8/u32/u64`)
 - **`std.hw`**: Hardware & sensor telemetry — CPU name/cores/threads/arch/freq/temp, RAM total/used/free, SSD/NVMe model & capacity, GPU name/VRAM/temp, Cooler fan RPM
-- **`std.os`**: OS name/arch/hostname/uptime/pid, environment variables, `os.exec(cmd)` and `os.exec_output(cmd)`
+- **`std.os`**: OS name/arch/hostname, CLI `arg_count`/`arg`, environment variables, `os.exec(cmd)`, `os.exec_output(cmd)`, and `exit`
 - **`std.fs`**: `read_text`, `write_text`, `write_bytes`, `exists`, `mkdir`, `remove`, `file_size`
-- **`std.time`**: `now_ns`, `now_ms`, `sleep_ms`, `Instant`
+- **`std.time`**: `now_ns`, `now_ms`, `sleep_ms`, `Instant` (`Instant::now()`, `.elapsed_ns()`, `.elapsed_ms()`)
 - **`std.gfx`**: Pixel-level RGBA canvas (`create`, `clear`, `set_pixel`, `get_pixel`, `fill_rect`, `draw_line`, `draw_circle`, `save_png`, `destroy`)
+- **`std.str`**: UTF-8 string operations (`len`, `is_empty`, `eq`, `concat`, `contains`, `starts_with`, `ends_with`, `index_of`, `slice`, `to_upper`, `to_lower`, `trim`, `from_int`, `from_float`, `to_int`, `to_float`)
+- **`std.rand`**: Seedable pseudo-random number generator (`seed`, `next_u64`, `range_i64`, `next_f64`)
+- **`std.ai`**: Native C++ Transformer neural engine (`create`, `create_sized`, `set_epochs`, `set_precision`, `train`, `train_file`, `load`, `ask`, `info`, `free`) producing binary `.lai` models from `.json` / `.jsonl` datasets with automatic hyperparameter tuning and live ETA, runnable locally via `lx runai model.lai`.
+

@@ -22,6 +22,13 @@ pub fn run_cli(invoked_as: &str) {
             let file = require_file_arg(&args, 1, invoked_as);
             cmd_run(&file);
         }
+        "runai" => {
+            let Some(model_arg) = args.get(1) else {
+                eprintln!("error: missing <model.lai> argument\nUsage: {} runai <model.lai>", invoked_as);
+                process::exit(1);
+            };
+            cmd_runai(Path::new(model_arg));
+        }
         "build" => {
             let file = require_file_arg(&args, 1, invoked_as);
             let output = parse_flag(&args, "-o");
@@ -89,6 +96,7 @@ USAGE:
 
 COMMANDS:
     {cmd} run <file.lx>              Compile and execute a Lityx source file via LLVM ORC LLJIT
+    {cmd} runai <model.lai>          Launch LAI Studio desktop AI app with a trained .lai model
     {cmd} build <file.lx> [-o out]   Compile a Lityx source file into a native executable
     {cmd} check <file.lx>            Run lexer, parser, and semantic type checks
     {cmd} emit-ir <file.lx>          Print generated LLVM IR for the module
@@ -187,6 +195,22 @@ fn detect_project_root(file_path: &Path) -> Option<PathBuf> {
     None
 }
 
+extern "C" {
+    fn lityx_rt_ai_runai_repl(lai_ptr: *const u8, lai_len: usize) -> i32;
+}
+
+fn cmd_runai(model_path: &Path) {
+    if model_path.extension().and_then(|e| e.to_str()) != Some("lai") {
+        eprintln!("error: AI model files must use the '.lai' extension: {}", model_path.display());
+        process::exit(1);
+    }
+    let s = model_path.to_string_lossy();
+    let code = unsafe { lityx_rt_ai_runai_repl(s.as_ptr(), s.len()) };
+    if code != 0 {
+        process::exit(code);
+    }
+}
+
 fn cmd_run(path: &Path) {
     let module = compile_frontend(path);
     let cg = LlvmCodegen::compile_module(&module).unwrap_or_else(|e| fatal(&e));
@@ -206,12 +230,37 @@ fn cmd_build(path: &Path, out_override: Option<&str>, opt: OptLevel) {
         .map(PathBuf::from)
         .unwrap_or_else(|| path.with_extension(""));
 
-    let status = Command::new("c++")
-        .arg(&obj_path)
-        .arg("runtime/lityx_rt.cpp")
+    let rt_path = detect_project_root(path)
+        .map(|r| r.join("runtime/lityx_rt.cpp"))
+        .filter(|p| p.exists())
+        .or_else(|| {
+            let p = PathBuf::from("runtime/lityx_rt.cpp");
+            if p.exists() { Some(p) } else { None }
+        })
+        .unwrap_or_else(|| PathBuf::from("runtime/lityx_rt.cpp"));
+
+    let ai_rt_path = detect_project_root(path)
+        .map(|r| r.join("runtime/lityx_ai.cpp"))
+        .filter(|p| p.exists())
+        .or_else(|| {
+            let p = PathBuf::from("runtime/lityx_ai.cpp");
+            if p.exists() { Some(p) } else { None }
+        })
+        .unwrap_or_else(|| PathBuf::from("runtime/lityx_ai.cpp"));
+
+    let mut cmd = Command::new("c++");
+    cmd.arg(&obj_path)
+        .arg(&rt_path)
+        .arg(&ai_rt_path)
+        .arg("-std=c++17")
         .arg("-O2")
         .arg("-o")
-        .arg(&out_bin)
+        .arg(&out_bin);
+
+    #[cfg(unix)]
+    cmd.args(["-lm", "-pthread", "-ldl"]);
+
+    let status = cmd
         .status()
         .unwrap_or_else(|e| fatal(&format!("linker invocation failed: {}", e)));
 

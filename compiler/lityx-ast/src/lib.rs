@@ -197,6 +197,7 @@ pub enum StmtKind {
         arms: Vec<MatchArm>,
     },
     Defer(Box<Stmt>),
+    Block(Block),
     Unsafe(Block),
     InlineAsm {
         volatile: bool,
@@ -214,6 +215,11 @@ pub enum AssignOp {
     MulAssign,
     DivAssign,
     ModAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -239,6 +245,7 @@ pub enum ExprKind {
     Null,
     Ident(String),
     SelfExpr,
+    Path(Vec<String>),
     Binary {
         op: BinaryOp,
         left: Box<Expr>,
@@ -265,6 +272,10 @@ pub enum ExprKind {
         fields: Vec<(String, Expr)>,
     },
     ArrayInit(Vec<Expr>),
+    ArrayRepeat {
+        value: Box<Expr>,
+        count: usize,
+    },
     Range {
         start: Box<Expr>,
         end: Box<Expr>,
@@ -307,4 +318,5 @@ pub enum UnaryOp {
     BitNot,
     Deref,
     AddrOf,
+    AddrOfMut,
 }

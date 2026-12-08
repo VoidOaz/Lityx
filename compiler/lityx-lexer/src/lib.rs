@@ -74,15 +74,16 @@ pub enum TokenKind {
     RBrace,    // }
     LBracket,  // [
     RBracket,  // ]
-    Comma,     // ,
-    Colon,     // :
-    Semicolon, // ;
-    At,        // @
-    Dot,       // .
-    DotDot,    // ..
-    DotDotEq,  // ..=
-    Arrow,     // ->
-    FatArrow,  // =>
+    Comma,      // ,
+    Colon,      // :
+    ColonColon, // ::
+    Semicolon,  // ;
+    At,         // @
+    Dot,        // .
+    DotDot,     // ..
+    DotDotEq,   // ..=
+    Arrow,      // ->
+    FatArrow,   // =>
 
     // Operators
     Plus,       // +
@@ -111,6 +112,11 @@ pub enum TokenKind {
     StarEq,     // *=
     SlashEq,    // /=
     PercentEq,  // %=
+    AmpEq,      // &=
+    PipeEq,     // |=
+    CaretEq,    // ^=
+    ShlEq,      // <<=
+    ShrEq,      // >>=
 
     Newline,
     Eof,
@@ -315,6 +321,39 @@ impl<'a> Lexer<'a> {
                     b'\\' => value.push('\\'),
                     b'"' => value.push('"'),
                     b'0' => value.push('\0'),
+                    b'x' => {
+                        let d1 = self.advance();
+                        let d2 = self.advance();
+                        let hex = [d1 as char, d2 as char].iter().collect::<String>();
+                        if let Ok(byte_val) = u8::from_str_radix(&hex, 16) {
+                            value.push(byte_val as char);
+                        } else {
+                            self.diagnostics.push(Diagnostic::error(
+                                "E0003",
+                                format!("Invalid hex escape '\\x{}'", hex),
+                                Span::new(start, self.pos, line, col),
+                            ));
+                        }
+                    }
+                    b'u' if self.peek() == b'{' => {
+                        self.advance(); // '{'
+                        let mut hex = String::new();
+                        while !self.is_eof() && self.peek() != b'}' && hex.len() < 8 {
+                            hex.push(self.advance() as char);
+                        }
+                        if self.peek() == b'}' {
+                            self.advance();
+                        }
+                        if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                            value.push(ch);
+                        } else {
+                            self.diagnostics.push(Diagnostic::error(
+                                "E0003",
+                                format!("Invalid unicode escape '\\u{{{}}}'", hex),
+                                Span::new(start, self.pos, line, col),
+                            ));
+                        }
+                    }
                     other => {
                         self.diagnostics.push(Diagnostic::error(
                             "E0003",
@@ -364,6 +403,12 @@ impl<'a> Lexer<'a> {
                 b'\\' => '\\',
                 b'\'' => '\'',
                 b'0' => '\0',
+                b'x' => {
+                    let d1 = self.advance();
+                    let d2 = self.advance();
+                    let hex = [d1 as char, d2 as char].iter().collect::<String>();
+                    u8::from_str_radix(&hex, 16).unwrap_or(0) as char
+                }
                 other => other as char,
             }
         } else {
@@ -446,7 +491,10 @@ impl<'a> Lexer<'a> {
                 self.advance();
             }
         }
-        if matches!(self.peek(), b'e' | b'E') {
+        if matches!(self.peek(), b'e' | b'E')
+            && (self.peek_at(1).is_ascii_digit()
+                || (matches!(self.peek_at(1), b'+' | b'-') && self.peek_at(2).is_ascii_digit()))
+        {
             is_float = true;
             self.advance();
             if matches!(self.peek(), b'+' | b'-') {
@@ -582,6 +630,10 @@ impl<'a> Lexer<'a> {
             (b'{', _) => TokenKind::LBrace,
             (b'}', _) => TokenKind::RBrace,
             (b',', _) => TokenKind::Comma,
+            (b':', b':') => {
+                self.advance();
+                TokenKind::ColonColon
+            }
             (b':', _) => TokenKind::Colon,
             (b';', _) => TokenKind::Semicolon,
             (b'.', b'.') => {
@@ -639,7 +691,12 @@ impl<'a> Lexer<'a> {
             (b'!', _) => TokenKind::Bang,
             (b'<', b'<') => {
                 self.advance();
-                TokenKind::Shl
+                if self.peek() == b'=' {
+                    self.advance();
+                    TokenKind::ShlEq
+                } else {
+                    TokenKind::Shl
+                }
             }
             (b'<', b'=') => {
                 self.advance();
@@ -648,7 +705,12 @@ impl<'a> Lexer<'a> {
             (b'<', _) => TokenKind::Lt,
             (b'>', b'>') => {
                 self.advance();
-                TokenKind::Shr
+                if self.peek() == b'=' {
+                    self.advance();
+                    TokenKind::ShrEq
+                } else {
+                    TokenKind::Shr
+                }
             }
             (b'>', b'=') => {
                 self.advance();
@@ -659,12 +721,24 @@ impl<'a> Lexer<'a> {
                 self.advance();
                 TokenKind::AmpAmp
             }
+            (b'&', b'=') => {
+                self.advance();
+                TokenKind::AmpEq
+            }
             (b'&', _) => TokenKind::Amp,
             (b'|', b'|') => {
                 self.advance();
                 TokenKind::PipePipe
             }
+            (b'|', b'=') => {
+                self.advance();
+                TokenKind::PipeEq
+            }
             (b'|', _) => TokenKind::Pipe,
+            (b'^', b'=') => {
+                self.advance();
+                TokenKind::CaretEq
+            }
             (b'^', _) => TokenKind::Caret,
             (b'~', _) => TokenKind::Tilde,
             (b'@', _) => TokenKind::At,
@@ -715,5 +789,17 @@ print("Hello, World!")
         let tokens = Lexer::new(src).tokenize().expect("lexing failed");
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::IntLit(0xFF00))));
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::IntLit(0b1010))));
+    }
+
+    #[test]
+    fn lexes_paths_compound_bitwise_and_escapes() {
+        let src = r#"let x = Instant::now(); flags |= 0x01; flags <<= 2; let s = "\x1b[31m\u{2713}";"#;
+        let tokens = Lexer::new(src).tokenize().expect("lexing failed");
+        assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::ColonColon)));
+        assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::PipeEq)));
+        assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::ShlEq)));
+        assert!(tokens
+            .iter()
+            .any(|t| matches!(&t.kind, TokenKind::StringLit(s) if s == "\x1b[31m\u{2713}")));
     }
 }

@@ -1,7 +1,7 @@
 {
   "Package Header": {
     "prefix": "pkg",
-    "body": ["package ${1:core.modules.main}", "", "import std.io", "", "$0"],
+    "body": ["package ${1:main}", "", "import std.io", "", "$0"],
     "description": "Create a Lityx file header with package and std.io import"
   },
   "Main Function": {
@@ -14,9 +14,68 @@
     "body": ["func ${1:name}(${2:param}: ${3:i64}) -> ${4:void} {", "\t$0", "}"],
     "description": "Create a Lityx function"
   },
-  "Struct": {
+  "Struct & Impl": {
     "prefix": "struct",
-    "body": ["public struct ${1:Name} {", "\t${2:field}: ${3:i64}", "}"],
-    "description": "Create a Lityx struct"
+    "body": [
+      "public struct ${1:Name} {",
+      "\t${2:field}: ${3:i64}",
+      "}",
+      "",
+      "impl ${1:Name} {",
+      "\tpublic func ${4:method}(self: *${1:Name}) -> ${5:void} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Create a Lityx struct and impl block"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": ["public enum ${1:Status} {", "\t${2:Ok},", "\t${3:Err}", "}"],
+    "description": "Create a Lityx enum"
+  },
+  "For Range Loop": {
+    "prefix": "for",
+    "body": ["for ${1:i} in ${2:0}..${3:10} {", "\t$0", "}"],
+    "description": "Create a range-based for loop"
+  },
+  "Match Statement": {
+    "prefix": "match",
+    "body": [
+      "match ${1:value} {",
+      "\tcase ${2:0} => {",
+      "\t\t$0",
+      "\t}",
+      "\tdefault => {",
+      "\t}",
+      "}"
+    ],
+    "description": "Create a Lityx match statement"
+  },
+  "Unsafe Block": {
+    "prefix": "unsafe",
+    "body": ["unsafe {", "\t$0", "}"],
+    "description": "Create an unsafe memory/MMIO block"
+  },
+  "Inline Assembly": {
+    "prefix": "asm",
+    "body": ["unsafe {", "\tasm volatile {", "\t\t\"${1:nop}\"", "\t}", "}"],
+    "description": "Create an unsafe volatile inline assembly block"
+  },
+  "Defer Guard": {
+    "prefix": "defer",
+    "body": ["defer ${1:mem.free(ptr)}"],
+    "description": "Schedule scope-exit cleanup via defer"
+  },
+  "Train Neural AI Model (.lai)": {
+    "prefix": "trainai",
+    "body": [
+      "import std.ai",
+      "",
+      "let model = ai.create(\"${1:my-ai}\")",
+      "ai.train(model, \"${2:veriler.jsonl}\", \"${3:model.lai}\")",
+      "ai.free(model)"
+    ],
+    "description": "Train a local Lityx Transformer AI model from .json or .jsonl and save .lai"
   }
 }

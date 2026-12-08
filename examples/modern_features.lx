@@ -1,0 +1,59 @@
+package modern_features
+
+import std.io
+import std.str
+import std.rand
+import std.time
+import std.math
+
+public enum Mode {
+    Fast,
+    Balanced,
+    Safe,
+}
+
+public struct Packet {
+    flags: u32
+    payload: i64
+}
+
+impl Packet {
+    public func is_ready(self: *Packet) -> bool {
+        return (self.flags & 1) != 0
+    }
+}
+
+func main() -> i32 {
+    let timer = Instant::now()
+    rand.seed(42)
+
+    var mask: u32 = 1
+    mask |= 4
+    mask <<= 1
+
+    let pkt = Packet { flags: mask, payload: rand.range_i64(10, 100) }
+    let slots = [7; 4]
+
+    match Mode::Balanced {
+        case Mode::Fast => { println("mode=fast") }
+        case Mode::Balanced => { println("mode=balanced") }
+        default => { println("mode=safe") }
+    }
+
+    let raw = "  lityx-lang  "
+    let clean = str.to_upper(str.trim(raw))
+    println(str.concat("Normalized: ", clean))
+    print("Packet size: ")
+    io.print_int(sizeof(Packet))
+    print("Slot sum: ")
+    io.print_int(slots[0] + slots[1] + slots[2] + slots[3])
+    print("Mask: ")
+    io.print_int(pkt.flags)
+    print("Payload: ")
+    io.print_int(pkt.payload)
+    print("Sqrt(2): ")
+    io.print_float(math.sqrt(2.0))
+    print("Elapsed (ms): ")
+    io.print_float(timer.elapsed_ms())
+    return 0
+}
