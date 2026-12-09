@@ -432,6 +432,7 @@ inline void append_knowledge_pack_examples(
     std::string norm = normalize_pack_name(raw_name);
     if (norm == "aiall") {
         for (const auto& m : list_knowledge_packs()) {
+            if (normalize_pack_name(m.name) == "aiall") continue;
             append_knowledge_pack_examples(m.name, deep, out_pairs);
         }
         return;

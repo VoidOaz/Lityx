@@ -70,6 +70,7 @@ bool lityx_rt_ai_trainer_train(
 );
 LityxStrSlice lityx_rt_ai_trainer_ask(const uint8_t* prompt_ptr, size_t prompt_len);
 LityxStrSlice lityx_rt_ai_trainer_info();
+void lityx_rt_ai_free_str(LityxStrSlice s);
 
 } // extern "C"
 
@@ -88,6 +89,19 @@ namespace lityx::ai {
 enum class ModelPrecision : uint8_t {
     F32 = 0,
     F16 = 1,
+    Q8_0 = 2,
+};
+
+struct GpuDeviceSummary {
+    int global_index = 0;
+    int backend_index = 0;
+    std::string backend; // "CUDA/cuBLAS", "ROCm/HIP", "OpenCL"
+    std::string name;
+    std::string vendor;
+    uint32_t compute_units = 0;
+    uint64_t vram_total_mb = 0;
+    uint64_t vram_free_mb = 0;
+    double perf_score = 1.0;
 };
 
 struct HardwareProfile {
@@ -102,7 +116,12 @@ struct HardwareProfile {
     bool neon_supported = false;
     bool gpu_detected = false;
     bool cuda_lib_detected = false;
+    bool hip_lib_detected = false;
     bool opencl_lib_detected = false;
+    uint32_t gpu_count = 0;
+    uint64_t total_gpu_vram_mb = 0;
+    std::vector<GpuDeviceSummary> gpus;
+    std::string gpu_backend = "None";
     std::string gpu_name = "None";
     uint64_t gpu_vram_mb = 0;
     std::string storage_type = "Disk";
@@ -110,9 +129,16 @@ struct HardwareProfile {
     std::string blas_backend = "Scalar";
 };
 
+struct ChatTurn {
+    std::string role;    // "user" | "assistant" | "system"
+    std::string content;
+};
+
 struct TrainingExample {
     std::string prompt;
     std::string response;
+    std::vector<ChatTurn> turns;
+    std::string system_prompt;
 };
 
 struct KnowledgePackSpec {
@@ -120,9 +146,12 @@ struct KnowledgePackSpec {
     bool deep = false;
 };
 
-struct ChatTurn {
-    std::string role;    // "user" | "assistant" | "system"
-    std::string content;
+struct DecodeConfig {
+    float temperature = 0.25f;
+    uint32_t top_k = 16;
+    float top_p = 0.90f;
+    float repeat_penalty = 1.12f;
+    float min_p = 0.05f;
 };
 
 struct TransformerConfig {
@@ -143,6 +172,10 @@ struct TrainMetrics {
     uint64_t total_params = 0;
     double final_loss = 0.0;
     double elapsed_sec = 0.0;
+    double fit_loss = 0.0;
+    double gen_loss = 0.0;
+    bool has_heldout_val = false;
+    bool early_stopped = false;
 };
 
 struct AutoHyperParams {
@@ -155,10 +188,28 @@ struct AutoHyperParams {
     float prompt_drop = 0.08f;
     float weight_decay = 0.03f;
     float label_smoothing = 0.05f;
+    float warmup_ratio = 0.10f;
+    float min_lr_ratio = 0.08f;
+    float grad_clip = 1.0f;
+    float init_scale = 1.0f;
     double analytic_score = 0.0;
     double probe_val_loss = 0.0;
     double probe_gap = 0.0;
     std::string tag;
+};
+
+struct DatasetStats {
+    size_t rows = 0;
+    size_t est_total_chars = 0;
+    size_t est_tokens = 0;
+    double avg_seq_chars = 0.0;
+    double p95_seq_chars = 0.0;
+    double max_seq_chars = 0.0;
+    double lexical_diversity = 0.5;
+    double char_entropy = 4.0;
+    double non_ascii_ratio = 0.0;
+    double multiturn_ratio = 0.0;
+    size_t unique_words = 0;
 };
 
 class ThreadPool {
@@ -172,6 +223,7 @@ public:
     uint32_t thread_count() const { return static_cast<uint32_t>(workers_.size()) + 1; }
     void parallel_for(size_t total, const std::function<void(size_t, size_t)>& fn);
     void parallel_for_indexed(size_t total, const std::function<void(size_t, size_t, size_t)>& fn);
+    void run_per_thread(const std::function<void(size_t, size_t)>& fn);
 
 private:
     std::vector<std::thread> workers_;
@@ -179,10 +231,12 @@ private:
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
     const std::function<void(size_t, size_t, size_t)>* active_fn_ = nullptr;
+    const std::function<void(size_t, size_t)>* active_thread_fn_ = nullptr;
     size_t total_items_ = 0;
     std::atomic<size_t> next_idx_{0};
     size_t active_workers_ = 0;
     uint64_t generation_ = 0;
+    bool per_thread_mode_ = false;
     bool stop_ = false;
 };
 
@@ -216,6 +270,13 @@ public:
         void* chunk_cache_ptr = nullptr,
         const std::string& system_prompt = ""
     ) const;
+    std::vector<uint32_t> encode_multiturn_sample(
+        const std::vector<ChatTurn>& turns,
+        std::vector<uint8_t>& loss_mask_out,
+        size_t& prompt_len_out,
+        void* chunk_cache_ptr = nullptr,
+        const std::string& fallback_system_prompt = ""
+    ) const;
     std::vector<uint32_t> encode_chat_prompt(
         const std::string& prompt,
         const std::string& system_prompt = ""
@@ -232,14 +293,14 @@ public:
     const std::vector<MergePair>& merges() const { return merges_; }
     const std::vector<std::string>& vocab_bytes() const { return id_to_bytes_; }
 
-    // UTF-8 token FSM metadata for valid multi-byte decoding (Turkish & Unicode safe)
+    // RFC 3629 UTF-8 DFA token metadata for valid multi-byte decoding (Turkish & Unicode safe)
     bool token_allowed_at_boundary(uint32_t id) const;
-    bool token_valid_with_pending(uint32_t id, int pending_cont, int& next_pending) const;
+    bool token_valid_with_pending(uint32_t id, int utf8_state, int& next_state) const;
     bool is_raw_nonascii_byte(uint32_t id) const {
         return id >= (BYTE_OFFSET + 0x80U) && id < BASE_VOCAB;
     }
 
-    void load_raw(std::vector<std::string> id_to_bytes, std::vector<MergePair> merges);
+    bool load_raw(std::vector<std::string> id_to_bytes, std::vector<MergePair> merges);
 
 private:
     std::vector<std::string> id_to_bytes_;
@@ -247,7 +308,7 @@ private:
     void rebuild_merge_lookup();
     std::vector<std::pair<uint64_t, uint32_t>> merge_lookup_;
     std::vector<uint8_t> tok_boundary_ok_;   // 1 if token is valid starting at UTF-8 boundary
-    std::vector<int8_t> tok_next_pending_;   // resulting pending continuation bytes from boundary (-1 if invalid)
+    std::vector<int8_t> tok_next_pending_;   // resulting RFC 3629 UTF-8 DFA state (0..7) or -1 if invalid
     int64_t find_merge(uint32_t a, uint32_t b) const;
 };
 
@@ -275,6 +336,7 @@ struct LayerGrads {
     std::vector<float> w_down;
 };
 
+// Activations without O(H * T * T) attn_probs matrix (recomputed on the fly per row in backward)
 struct LayerActivations {
     std::vector<float> x_in;       // [T, D]
     std::vector<float> x_norm1;    // [T, D]
@@ -282,7 +344,6 @@ struct LayerActivations {
     std::vector<float> q;          // [T, D]
     std::vector<float> k;          // [T, D]
     std::vector<float> v;          // [T, D]
-    std::vector<float> attn_probs; // [H, T, T]
     std::vector<float> attn_ctx;   // [T, D]
     std::vector<float> x_mid;      // [T, D]
     std::vector<float> x_norm2;    // [T, D]
@@ -299,6 +360,7 @@ struct LayerActivations {
 struct SeqWorkspace {
     std::vector<float> x;
     std::vector<LayerActivations> acts;
+    std::vector<float> attn_row_probs; // [T] recomputed per (h, t) row
     std::vector<float> attn_proj;
     std::vector<float> ffn_out;
     std::vector<float> x_before_final;
@@ -354,7 +416,7 @@ public:
 
     void set_epochs(int64_t epochs) { requested_epochs_ = epochs; }
     void set_precision(ModelPrecision prec) { precision_ = prec; }
-    void set_preset(const std::string& preset) { preset_ = preset; }
+    void set_preset(const std::string& preset);
     void set_system_prompt(const std::string& sys) { system_prompt_ = sys; }
     bool enable_knowledge_pack(const std::string& pack_name, bool deep = false);
     void clear_knowledge_packs() { enabled_packs_.clear(); }
@@ -362,6 +424,7 @@ public:
 
     static HardwareProfile probe_hardware(const std::string& storage_probe_path = ".");
     static std::vector<TrainingExample> load_dataset(const std::string& path, std::string& err_out);
+    static bool validate_hyperparams(const TransformerConfig& c, std::string* err_out = nullptr);
 
     bool train_on_dataset(const std::string& dataset_path, const std::string& out_lai_path);
     bool save_lai(const std::string& out_lai_path) const;
@@ -406,6 +469,7 @@ public:
     const std::string& preset() const { return preset_; }
     const std::string& system_prompt() const { return system_prompt_; }
     ModelPrecision precision() const { return precision_; }
+    const DecodeConfig& default_decode() const { return default_decode_; }
     uint32_t file_format_version() const { return format_version_; }
     const TransformerConfig& config() const { return cfg_; }
     const TrainMetrics& metrics() const { return metrics_; }
@@ -417,7 +481,8 @@ private:
     std::string preset_;
     std::string system_prompt_;
     ModelPrecision precision_ = ModelPrecision::F32;
-    uint32_t format_version_ = 2;
+    DecodeConfig default_decode_;
+    uint32_t format_version_ = 3;
     uint64_t created_unix_sec_ = 0;
     int64_t requested_epochs_ = 0; // 0 = auto
     std::vector<KnowledgePackSpec> enabled_packs_;
@@ -428,40 +493,39 @@ private:
     BpeTokenizer tokenizer_;
     std::unique_ptr<ThreadPool> pool_;
 
-    // Weights
+    // Weights & device synchronization state
     std::vector<float> tok_emb_;   // [V, D] (tied with LM head!)
     std::vector<LayerWeights> layers_;
     std::vector<float> rms_final_; // [D]
     bool weights_initialized_ = false;
+    uint64_t engine_uid_ = 0;
+    std::atomic<uint64_t> weights_version_{1};
 
     // Precomputed RoPE cos/sin tables [max_seq_len, head_dim / 2]
     std::vector<float> rope_cos_;
     std::vector<float> rope_sin_;
 
     void allocate_weights();
-    void init_weights_xavier(uint64_t seed);
+    void init_weights_xavier(uint64_t seed, float init_scale = 1.0f);
+    void bump_weights_version() { weights_version_.fetch_add(1, std::memory_order_relaxed); }
     void build_rope_tables();
     uint64_t compute_param_count() const;
     static uint64_t compute_param_count_for(const TransformerConfig& c);
 
-    std::vector<AutoHyperParams> build_search_candidates(
-        const std::vector<TrainingExample>& dataset,
-        size_t total_chars,
-        double lexical_diversity,
-        double char_entropy
-    ) const;
+    std::vector<AutoHyperParams> build_search_candidates(const DatasetStats& stats) const;
 
     AutoHyperParams select_optimal_hyperparams(
         const std::vector<TrainingExample>& dataset,
         const std::string& dataset_path,
         const std::string& ssd_cache_dir,
         size_t& out_candidates_evaluated,
+        size_t& out_round1_probed,
         size_t& out_finalists_probed
     );
 
-    void matmul_nn(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true);
-    void matmul_nt(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true);
-    void matmul_tn(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true);
+    void matmul_nn(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true, bool use_blas = true, bool cache_b = false);
+    void matmul_nt(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true, bool use_blas = true, bool cache_b = false);
+    void matmul_tn(const float* A, const float* B, float* C, size_t M, size_t N, size_t K, bool accumulate = false, bool use_pool = true, bool use_blas = true, bool cache_b = false);
 
     double forward_backward_seq(
         const std::vector<uint32_t>& tokens,
@@ -473,7 +537,8 @@ private:
         float label_smoothing,
         float dropout_rate,
         uint64_t drop_seed,
-        bool use_pool = true
+        bool use_pool = true,
+        const std::vector<uint8_t>* loss_mask = nullptr
     );
 
     double eval_loss_seq(
@@ -481,7 +546,8 @@ private:
         size_t prompt_len,
         SeqWorkspace& ws,
         float label_smoothing,
-        bool use_pool = false
+        bool use_pool = false,
+        const std::vector<uint8_t>* loss_mask = nullptr
     );
 
     void forward_step_kv(uint32_t token_id, uint32_t pos, KVCache& cache, std::vector<float>& logits_out);
@@ -490,7 +556,7 @@ private:
     uint32_t sample_next_token_utf8(
         std::vector<float>& logits,
         const std::vector<uint32_t>& generated,
-        int pending_utf8_cont,
+        int utf8_state,
         float temperature,
         uint32_t top_k,
         float top_p,

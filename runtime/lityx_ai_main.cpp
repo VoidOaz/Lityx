@@ -23,11 +23,12 @@ void configure_utf8_console() {
 }
 
 void print_usage() {
-    std::cerr << "Lityx Native AI Engine v2.4\n"
+    std::cerr << "Lityx Native AI Engine v2.5 (Multi-GPU + AutoML)\n"
               << "Usage:\n"
-              << "  lityx-ai train [--dataset <file.json|jsonl>] [--enable <pack1,pack2>] [--deep <pack1,pack2>] [--out <model.lai>] [--name <name>] [--size <auto|nano|micro|small|medium|large|xl>] [--epochs <N>] [--precision <f32|f16>] [--system <text>]\n"
+              << "  lityx-ai train [--dataset <file.json|jsonl>] [--enable <pack1,pack2>] [--deep <pack1,pack2>] [--out <model.lai>] [--name <name>] [--size <auto|nano|micro|small|medium|large|xl>] [--epochs <N>] [--precision <f32|f16|q8>] [--system <text>]\n"
               << "  lityx-ai ask --model <model.lai> --prompt <text> [--max-tokens <N>] [--temp <f>]\n"
               << "  lityx-ai info --model <model.lai>\n"
+              << "  lityx-ai hw\n"
               << "  lityx-ai packs\n"
               << "  lityx-ai runai <model.lai>\n"
               << "  lityx-ai worker --model <model.lai>\n";
@@ -60,6 +61,35 @@ int main(int argc, char** argv) {
     }
 
     std::string cmd = argv[1];
+    if (cmd == "hw" || cmd == "hardware") {
+        auto hw = lityx::ai::LityxNeuralEngine::probe_hardware(".");
+        std::cout << "Lityx Hardware & Multi-GPU Cluster Probe:\n"
+                  << "  CPU         : " << hw.cpu_brand
+                  << " (" << hw.cpu_physical_cores << " cores / " << hw.cpu_threads << " threads"
+                  << ", " << hw.cpu_ghz << " GHz)\n"
+                  << "  CPU Math    : " << hw.blas_backend
+                  << " [AVX2=" << (hw.avx2_supported ? "yes" : "no")
+                  << ", FMA=" << (hw.fma_supported ? "yes" : "no")
+                  << ", NEON=" << (hw.neon_supported ? "yes" : "no") << "]\n"
+                  << "  RAM         : " << hw.ram_free_mb << " MB free / " << hw.ram_total_mb << " MB total\n"
+                  << "  Storage     : " << hw.storage_type << " (" << hw.storage_free_gb << " GB free)\n"
+                  << "  GPU Drivers : CUDA=" << (hw.cuda_lib_detected ? "yes" : "no")
+                  << ", ROCm/HIP=" << (hw.hip_lib_detected ? "yes" : "no")
+                  << ", OpenCL=" << (hw.opencl_lib_detected ? "yes" : "no") << "\n"
+                  << "  GPU Cluster : " << hw.gpu_count << " device(s)"
+                  << ", Total VRAM=" << hw.total_gpu_vram_mb << " MB"
+                  << ", Backend=" << hw.gpu_backend << "\n";
+        for (const auto& g : hw.gpus) {
+            std::cout << "    [GPU " << g.global_index << "] " << g.name
+                      << " | backend=" << g.backend
+                      << " | vendor=" << g.vendor
+                      << " | CUs=" << g.compute_units
+                      << " | VRAM=" << g.vram_free_mb << "/" << g.vram_total_mb << " MB"
+                      << " | score=" << g.perf_score << "\n";
+        }
+        return 0;
+    }
+
     if (cmd == "packs") {
         std::cout << "Lityx Built-in AI Knowledge Packs:\n";
         for (const auto& m : lityx::ai::list_knowledge_packs()) {
@@ -137,7 +167,17 @@ int main(int argc, char** argv) {
         for (const auto& p : deep_packs) add_pack_list(engine, p, true);
         if (epochs > 0) engine.set_epochs(epochs);
         if (!system_prompt.empty()) engine.set_system_prompt(system_prompt);
-        engine.set_precision(precision == "f16" ? lityx::ai::ModelPrecision::F16 : lityx::ai::ModelPrecision::F32);
+        std::string prec_low = precision;
+        for (char& ch : prec_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        lityx::ai::ModelPrecision mprec = lityx::ai::ModelPrecision::F32;
+        if (prec_low == "q8" || prec_low == "q8_0" || prec_low == "int8") {
+            mprec = lityx::ai::ModelPrecision::Q8_0;
+        } else if (prec_low == "f16") {
+            mprec = lityx::ai::ModelPrecision::F16;
+        } else if (prec_low != "f32" && !prec_low.empty()) {
+            std::cerr << "[Lityx AI] Warning: Unknown precision '" << precision << "', defaulting to f32.\n";
+        }
+        engine.set_precision(mprec);
         return engine.train_on_dataset(dataset, out) ? 0 : 1;
     }
 

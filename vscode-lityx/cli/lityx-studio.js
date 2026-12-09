@@ -34,23 +34,93 @@ function f16ToFloat(h) {
   return buf.readFloatLE(0);
 }
 
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Update(crc, buf, start, end) {
+  let c = (~crc) >>> 0;
+  for (let i = start; i < end; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  }
+  return (~c) >>> 0;
+}
+
+function utf8DfaStep(state, b) {
+  switch (state) {
+    case 0:
+      if (b < 0x80) return 0;
+      if (b >= 0xC2 && b <= 0xDF) return 1;
+      if (b === 0xE0) return 3;
+      if ((b >= 0xE1 && b <= 0xEC) || (b >= 0xEE && b <= 0xEF)) return 2;
+      if (b === 0xED) return 4;
+      if (b === 0xF0) return 6;
+      if (b >= 0xF1 && b <= 0xF3) return 5;
+      if (b === 0xF4) return 7;
+      return -1;
+    case 1: return (b >= 0x80 && b <= 0xBF) ? 0 : -1;
+    case 2: return (b >= 0x80 && b <= 0xBF) ? 1 : -1;
+    case 3: return (b >= 0xA0 && b <= 0xBF) ? 1 : -1;
+    case 4: return (b >= 0x80 && b <= 0x9F) ? 1 : -1;
+    case 5: return (b >= 0x80 && b <= 0xBF) ? 2 : -1;
+    case 6: return (b >= 0x90 && b <= 0xBF) ? 2 : -1;
+    case 7: return (b >= 0x80 && b <= 0x8F) ? 2 : -1;
+    default: return -1;
+  }
+}
+
+function clampPromptKeepTail(ids, maxLen) {
+  if (!Array.isArray(ids) || maxLen <= 0 || ids.length <= maxLen) return ids ? ids.slice() : [];
+  if (maxLen === 1) return [ids[ids.length - 1]];
+  return [1, ...ids.slice(ids.length - (maxLen - 1))];
+}
+
+function validateLaiHyperparams(cfg) {
+  const MAX_VOCAB = 1 << 20, MAX_D = 16384, MAX_L = 256, MAX_FF = 65536, MAX_SEQ = 1 << 16;
+  if (cfg.vocab_size < 262 || cfg.vocab_size > MAX_VOCAB) throw new Error('Corrupt Transformer vocab_size in .lai');
+  if (cfg.d_model === 0 || cfg.d_model > MAX_D) throw new Error('Corrupt Transformer d_model in .lai');
+  if (cfg.n_layers === 0 || cfg.n_layers > MAX_L) throw new Error('Corrupt Transformer n_layers in .lai');
+  if (cfg.n_heads === 0 || (cfg.d_model % cfg.n_heads) !== 0) throw new Error('Corrupt Transformer n_heads in .lai');
+  const hd = cfg.d_model / cfg.n_heads;
+  if ((hd & 1) !== 0) throw new Error('Transformer head_dim must be even for RoPE');
+  if (cfg.d_ff === 0 || cfg.d_ff > MAX_FF) throw new Error('Corrupt Transformer d_ff in .lai');
+  if (cfg.max_seq_len === 0 || cfg.max_seq_len > MAX_SEQ) throw new Error('Corrupt Transformer max_seq_len in .lai');
+  if (!Number.isFinite(cfg.rope_theta) || cfg.rope_theta <= 1.0) throw new Error('Corrupt rope_theta in .lai');
+  if (!Number.isFinite(cfg.norm_eps) || cfg.norm_eps <= 0.0) throw new Error('Corrupt norm_eps in .lai');
+}
+
 class LaiJsModel {
   static load(filePath) {
     const buf = fs.readFileSync(filePath);
     if (buf.length < 64) throw new Error('File too small to be a valid .lai model');
     let off = 0;
     let hash = 14695981039346656037n;
+    let crc = 0;
     const FNV_PRIME = 1099511628211n;
     const MASK64 = 0xFFFFFFFFFFFFFFFFn;
-    const updateHash = (start, end) => {
+    const updateHashRange = (start, end) => {
       for (let i = start; i < end; i++) {
         hash = ((hash ^ BigInt(buf[i])) * FNV_PRIME) & MASK64;
       }
+      crc = crc32Update(crc, buf, start, end);
+    };
+    const fnvBytes = (slice) => {
+      let h = 14695981039346656037n;
+      for (let i = 0; i < slice.length; i++) {
+        h = ((h ^ BigInt(slice[i])) * FNV_PRIME) & MASK64;
+      }
+      return h;
     };
     const readBytes = (len) => {
-      if (off + len > buf.length) throw new Error('Unexpected EOF reading .lai');
+      if (len < 0 || off + len > buf.length) throw new Error('Unexpected EOF reading .lai');
       const slice = buf.subarray(off, off + len);
-      updateHash(off, off + len);
+      updateHashRange(off, off + len);
       off += len;
       return slice;
     };
@@ -60,44 +130,200 @@ class LaiJsModel {
     const readF32 = () => readBytes(4).readFloatLE(0);
     const readF64 = () => readBytes(8).readDoubleLE(0);
     const readU64 = () => Number(readBytes(8).readBigUInt64LE(0));
-    const readStr = () => {
+    const readU64Big = () => readBytes(8).readBigUInt64LE(0);
+    const readStr = (maxLen = 16777216) => {
       const len = readU32();
-      if (len > 16777216) throw new Error('Corrupt string length in .lai');
+      if (len > maxLen) throw new Error('Corrupt string length in .lai');
       return readBytes(len).toString('utf8');
     };
-    const readTensor = (expected) => {
+    const skipAlignPad = (align) => {
+      if (align <= 1) return;
+      const rem = off % align;
+      if (rem === 0) return;
+      const pad = align - rem;
+      readBytes(pad);
+    };
+    const readTensorLegacy = (expected) => {
       const count = readU64();
       const dtype = readU8();
       if (count !== expected) throw new Error(`Tensor size mismatch: expected ${expected}, got ${count}`);
       const arr = new Float32Array(expected);
       if (dtype === 0) {
         const raw = readBytes(expected * 4);
-        for (let i = 0; i < expected; i++) arr[i] = raw.readFloatLE(i * 4);
+        for (let i = 0; i < expected; i++) {
+          const v = raw.readFloatLE(i * 4);
+          if (!Number.isFinite(v)) throw new Error('Non-finite float in .lai tensor');
+          arr[i] = v;
+        }
       } else if (dtype === 1) {
         const raw = readBytes(expected * 2);
-        for (let i = 0; i < expected; i++) arr[i] = f16ToFloat(raw.readUInt16LE(i * 2));
+        for (let i = 0; i < expected; i++) {
+          const v = f16ToFloat(raw.readUInt16LE(i * 2));
+          if (!Number.isFinite(v)) throw new Error('Non-finite f16 in .lai tensor');
+          arr[i] = v;
+        }
       } else {
-        throw new Error(`Unsupported tensor dtype ${dtype}`);
+        throw new Error(`Unsupported legacy tensor dtype ${dtype}`);
       }
       return arr;
     };
+    const readTensorLai3 = (expected, dtype) => {
+      skipAlignPad(64);
+      const tOff = off;
+      const arr = new Float32Array(expected);
+      let rawSlice;
+      if (dtype === 0) {
+        rawSlice = readBytes(expected * 4);
+        for (let i = 0; i < expected; i++) {
+          const v = rawSlice.readFloatLE(i * 4);
+          if (!Number.isFinite(v)) throw new Error('Non-finite float in LAI3 tensor');
+          arr[i] = v;
+        }
+      } else if (dtype === 1) {
+        rawSlice = readBytes(expected * 2);
+        for (let i = 0; i < expected; i++) {
+          const v = f16ToFloat(rawSlice.readUInt16LE(i * 2));
+          if (!Number.isFinite(v)) throw new Error('Non-finite f16 in LAI3 tensor');
+          arr[i] = v;
+        }
+      } else if (dtype === 2) {
+        const nBlocks = Math.ceil(expected / 32);
+        rawSlice = readBytes(nBlocks * 34);
+        for (let b = 0; b < nBlocks; b++) {
+          const bOff = b * 34;
+          const sc = f16ToFloat(rawSlice.readUInt16LE(bOff));
+          if (!Number.isFinite(sc)) throw new Error('Non-finite Q8_0 scale in LAI3 tensor');
+          const base = b * 32;
+          const rem = Math.min(32, expected - base);
+          for (let k = 0; k < rem; k++) {
+            arr[base + k] = rawSlice.readInt8(bOff + 2 + k) * sc;
+          }
+        }
+      } else {
+        throw new Error(`Unsupported LAI3 tensor dtype ${dtype}`);
+      }
+      return {
+        arr,
+        byteOffset: tOff,
+        byteSize: rawSlice.length,
+        tensorHash: fnvBytes(rawSlice),
+      };
+    };
 
     const magic = readBytes(4).toString('ascii');
-    if (magic !== 'LAI1' && magic !== 'LAI2') throw new Error(`Invalid .lai magic '${magic}'`);
-    const version = readU32();
-    const flags = readU32();
-    const precision = (flags & 1) ? 'f16' : 'f32';
-    const name = readStr();
-    const preset = readStr();
-    let systemPrompt = '';
-    if (magic === 'LAI2') {
-      systemPrompt = readStr();
-      readU64();
-      readF32();
-      readU32();
-      readF32();
-      readF32();
+    if (magic !== 'LAI1' && magic !== 'LAI2' && magic !== 'LAI3') {
+      throw new Error(`Invalid .lai magic '${magic}'`);
     }
+
+    if (magic === 'LAI1' || magic === 'LAI2') {
+      const version = readU32();
+      if ((magic === 'LAI1' && version !== 1) || (magic === 'LAI2' && version !== 2)) {
+        throw new Error(`Unsupported .lai version ${version}`);
+      }
+      const flags = readU32();
+      const precision = (flags & 1) ? 'f16' : 'f32';
+      const name = readStr(16384);
+      const preset = readStr(4096);
+      let systemPrompt = '';
+      if (magic === 'LAI2') {
+        systemPrompt = readStr(1 << 18);
+        readU64();
+        readF32();
+        readU32();
+        readF32();
+        readF32();
+      }
+      const cfg = {
+        vocab_size: readU32(),
+        d_model: readU32(),
+        n_layers: readU32(),
+        n_heads: readU32(),
+        d_ff: readU32(),
+        max_seq_len: readU32(),
+        rope_theta: readF32(),
+        norm_eps: readF32(),
+      };
+      validateLaiHyperparams(cfg);
+      const metrics = {
+        epochs_trained: readU64(),
+        steps_trained: readU64(),
+        dataset_rows: readU64(),
+        total_params: readU64(),
+        final_loss: readF64(),
+        fit_loss: 0,
+        gen_loss: 0,
+        has_heldout_val: false,
+        early_stopped: false,
+        elapsed_sec: readF64(),
+      };
+      metrics.fit_loss = metrics.final_loss;
+      metrics.gen_loss = metrics.final_loss;
+      const vsz = readU32();
+      const msz = readU32();
+      if (vsz !== cfg.vocab_size || msz > vsz) throw new Error('Corrupt tokenizer table size');
+      const idToBytes = [];
+      for (let i = 0; i < vsz; i++) {
+        const tlen = readU16();
+        idToBytes.push(Buffer.from(readBytes(tlen)));
+      }
+      const mergeMap = new Map();
+      for (let i = 0; i < msz; i++) {
+        const left = readU32();
+        const right = readU32();
+        const mergedId = readU32();
+        mergeMap.set(`${left}:${right}`, mergedId);
+      }
+
+      const tokEmb = readTensorLegacy(cfg.vocab_size * cfg.d_model);
+      const rmsFinal = readTensorLegacy(cfg.d_model);
+      const layers = [];
+      for (let l = 0; l < cfg.n_layers; l++) {
+        layers.push({
+          rms_att: readTensorLegacy(cfg.d_model),
+          wq: readTensorLegacy(cfg.d_model * cfg.d_model),
+          wk: readTensorLegacy(cfg.d_model * cfg.d_model),
+          wv: readTensorLegacy(cfg.d_model * cfg.d_model),
+          wo: readTensorLegacy(cfg.d_model * cfg.d_model),
+          rms_ffn: readTensorLegacy(cfg.d_model),
+          w_gate: readTensorLegacy(cfg.d_ff * cfg.d_model),
+          w_up: readTensorLegacy(cfg.d_ff * cfg.d_model),
+          w_down: readTensorLegacy(cfg.d_model * cfg.d_ff),
+        });
+      }
+
+      if (off + 8 > buf.length) throw new Error('Missing integrity checksum footer');
+      const storedHash = buf.readBigUInt64LE(off);
+      if (storedHash !== hash) throw new Error('Checksum mismatch (corrupted .lai file)');
+
+      return new LaiJsModel({
+        name, preset, version, precision, systemPrompt, cfg, metrics,
+        idToBytes, mergeMap, tokEmb, rmsFinal, layers,
+      });
+    }
+
+    // LAI3 Reader
+    const version = readU32();
+    const headerSize = readU32();
+    const endianMagic = readU32();
+    const flags = readU32();
+    const tensorCount = readU32();
+    const alignment = readU32();
+    readU32(); // reserved0
+    const metaJsonLen = readU64();
+    const tocCount = readU64();
+    readU64(); // feature_bits
+    readU64(); // reserved1
+
+    if (version !== 3 || headerSize !== 64 || endianMagic !== 0x01020304 || alignment !== 64) {
+      throw new Error('Incompatible or corrupt LAI3 header');
+    }
+    if (metaJsonLen > (16 << 20)) throw new Error('Corrupt LAI3 metadata size');
+    const precBits = flags & 3;
+    if (precBits > 2) throw new Error('Unsupported LAI3 precision encoding');
+    const precision = precBits === 1 ? 'f16' : (precBits === 2 ? 'q8' : 'f32');
+    const hasHeldout = (flags & 4) !== 0;
+    const earlyStopped = (flags & 8) !== 0;
+
     const cfg = {
       vocab_size: readU32(),
       d_model: readU32(),
@@ -108,17 +334,48 @@ class LaiJsModel {
       rope_theta: readF32(),
       norm_eps: readF32(),
     };
+    validateLaiHyperparams(cfg);
+    const expectedTensors = 2 + cfg.n_layers * 9;
+    if (tensorCount !== expectedTensors || tocCount !== expectedTensors) {
+      throw new Error('Corrupt LAI3 tensor count');
+    }
+
     const metrics = {
       epochs_trained: readU64(),
       steps_trained: readU64(),
       dataset_rows: readU64(),
       total_params: readU64(),
       final_loss: readF64(),
+      fit_loss: readF64(),
+      gen_loss: readF64(),
+      has_heldout_val: hasHeldout,
+      early_stopped: earlyStopped,
       elapsed_sec: readF64(),
     };
+    // DecodeConfig (temp f32, top_k u32, top_p f32, repeat_penalty f32, min_p f32) + created_unix_sec u64
+    readF32(); readU32(); readF32(); readF32(); readF32(); readU64();
+
+    const packCnt = readU32();
+    if (packCnt > 256) throw new Error('Corrupt LAI3 knowledge pack count');
+    for (let i = 0; i < packCnt; i++) {
+      readStr(1024);
+      readU8();
+    }
+
+    const name = readStr(16384);
+    const preset = readStr(4096);
+    const systemPrompt = readStr(1 << 20);
+    if (metaJsonLen > 0) readBytes(metaJsonLen);
+
+    const expectedHdrHash = hash;
+    const storedHdrHash = readU64Big();
+    if (storedHdrHash !== expectedHdrHash) {
+      throw new Error('LAI3 header pre-checksum mismatch (corrupt header or metadata)');
+    }
+
     const vsz = readU32();
     const msz = readU32();
-    if (vsz !== cfg.vocab_size) throw new Error('Vocab size mismatch');
+    if (vsz !== cfg.vocab_size || msz > vsz) throw new Error('Corrupt LAI3 tokenizer table size');
     const idToBytes = [];
     for (let i = 0; i < vsz; i++) {
       const tlen = readU16();
@@ -129,29 +386,77 @@ class LaiJsModel {
       const left = readU32();
       const right = readU32();
       const mergedId = readU32();
+      if (left >= mergedId || right >= mergedId || mergedId >= vsz) {
+        throw new Error('Invalid BPE merge graph in LAI3');
+      }
       mergeMap.set(`${left}:${right}`, mergedId);
     }
+    const expectedTokHash = hash;
+    const storedTokHash = readU64Big();
+    if (storedTokHash !== expectedTokHash) {
+      throw new Error('LAI3 tokenizer checksum mismatch');
+    }
 
-    const tokEmb = readTensor(cfg.vocab_size * cfg.d_model);
-    const rmsFinal = readTensor(cfg.d_model);
+    const dtype1d = precBits === 1 ? 1 : 0;
+    const dtype2d = precBits;
+    const readMeta = [];
+    const readChecked = (tName, count, ndim, dtype) => {
+      const t = readTensorLai3(count, dtype);
+      readMeta.push({ name: tName, ndim, dtype, elemCount: count, byteOffset: t.byteOffset, byteSize: t.byteSize, tensorHash: t.tensorHash });
+      return t.arr;
+    };
+
+    const tokEmb = readChecked('tok_emb', cfg.vocab_size * cfg.d_model, 2, dtype2d);
+    const rmsFinal = readChecked('rms_final', cfg.d_model, 1, dtype1d);
     const layers = [];
     for (let l = 0; l < cfg.n_layers; l++) {
+      const lp = `layers.${l}.`;
       layers.push({
-        rms_att: readTensor(cfg.d_model),
-        wq: readTensor(cfg.d_model * cfg.d_model),
-        wk: readTensor(cfg.d_model * cfg.d_model),
-        wv: readTensor(cfg.d_model * cfg.d_model),
-        wo: readTensor(cfg.d_model * cfg.d_model),
-        rms_ffn: readTensor(cfg.d_model),
-        w_gate: readTensor(cfg.d_ff * cfg.d_model),
-        w_up: readTensor(cfg.d_ff * cfg.d_model),
-        w_down: readTensor(cfg.d_model * cfg.d_ff),
+        rms_att: readChecked(lp + 'rms_att', cfg.d_model, 1, dtype1d),
+        wq: readChecked(lp + 'wq', cfg.d_model * cfg.d_model, 2, dtype2d),
+        wk: readChecked(lp + 'wk', cfg.d_model * cfg.d_model, 2, dtype2d),
+        wv: readChecked(lp + 'wv', cfg.d_model * cfg.d_model, 2, dtype2d),
+        wo: readChecked(lp + 'wo', cfg.d_model * cfg.d_model, 2, dtype2d),
+        rms_ffn: readChecked(lp + 'rms_ffn', cfg.d_model, 1, dtype1d),
+        w_gate: readChecked(lp + 'w_gate', cfg.d_ff * cfg.d_model, 2, dtype2d),
+        w_up: readChecked(lp + 'w_up', cfg.d_ff * cfg.d_model, 2, dtype2d),
+        w_down: readChecked(lp + 'w_down', cfg.d_model * cfg.d_ff, 2, dtype2d),
       });
     }
 
-    if (off + 8 > buf.length) throw new Error('Missing integrity checksum footer');
-    const storedHash = buf.readBigUInt64LE(off);
-    if (storedHash !== hash) throw new Error('Checksum mismatch (corrupted .lai file)');
+    const actualTocOffset = off;
+    const storedTocCnt = readU64();
+    if (storedTocCnt !== readMeta.length) throw new Error('Corrupt LAI3 tensor TOC count');
+    for (let ti = 0; ti < readMeta.length; ti++) {
+      const tName = readStr(256);
+      const ndim = readU8();
+      const dtype = readU8();
+      readU16(); // pad16
+      readU64(); // shape0
+      readU64(); // shape1
+      const ec = readU64();
+      const tOff = readU64();
+      const tBs = readU64();
+      const th = readU64Big();
+      const exp = readMeta[ti];
+      if (tName !== exp.name || ndim !== exp.ndim || dtype !== exp.dtype ||
+          ec !== exp.elemCount || tOff !== exp.byteOffset || tBs !== exp.byteSize || th !== exp.tensorHash) {
+        throw new Error(`LAI3 tensor TOC verification mismatch at '${exp.name}'`);
+      }
+    }
+
+    const storedTocOffset = readU64();
+    if (storedTocOffset !== actualTocOffset) throw new Error('LAI3 TOC offset mismatch');
+    const expectedFooterFnv = hash;
+    const expectedFooterCrc = crc;
+    if (off + 20 > buf.length) throw new Error('Truncated LAI3 dual checksum footer');
+    const storedFooterFnv = buf.readBigUInt64LE(off);
+    const storedFooterCrc = buf.readUInt32LE(off + 8);
+    const eofMagic = buf.subarray(off + 16, off + 20).toString('ascii');
+    if (eofMagic !== 'LEND') throw new Error('Missing LAI3 EOF marker');
+    if (storedFooterFnv !== expectedFooterFnv || storedFooterCrc !== expectedFooterCrc) {
+      throw new Error('LAI3 dual checksum footer mismatch (file corrupted)');
+    }
 
     return new LaiJsModel({
       name, preset, version, precision, systemPrompt, cfg, metrics,
@@ -173,32 +478,23 @@ class LaiJsModel {
         this.ropeSin[p * half + i] = Math.sin(angle);
       }
     }
-    this.tokNextPending = new Int8Array(this.idToBytes.length * 4).fill(-1);
+    this.tokNextPending = new Int8Array(this.idToBytes.length * 8).fill(-1);
     for (let v = 6; v < this.idToBytes.length; v++) {
       const bytes = this.idToBytes[v];
-      for (let st0 = 0; st0 < 4; st0++) {
+      for (let st0 = 0; st0 < 8; st0++) {
         let st = st0;
-        let ok = true;
         for (let bi = 0; bi < bytes.length; bi++) {
-          const b = bytes[bi];
-          if (st > 0) {
-            if ((b & 0xc0) !== 0x80) { ok = false; break; }
-            st--;
-          } else {
-            if (b < 0x80) st = 0;
-            else if (b >= 0xc2 && b <= 0xdf) st = 1;
-            else if (b >= 0xe0 && b <= 0xef) st = 2;
-            else if (b >= 0xf0 && b <= 0xf4) st = 3;
-            else { ok = false; break; }
-          }
+          st = utf8DfaStep(st, bytes[bi]);
+          if (st < 0) break;
         }
-        this.tokNextPending[v * 4 + st0] = ok ? st : -1;
+        this.tokNextPending[v * 8 + st0] = st;
       }
     }
   }
 
   describe() {
-    return `LityxModel{name="${this.name}", preset="${this.preset}", format="lai-v${this.version}", precision="${this.precision}", layers=${this.cfg.n_layers}, d_model=${this.cfg.d_model}, heads=${this.cfg.n_heads}, vocab=${this.cfg.vocab_size}, params=${this.metrics.total_params}, epochs=${this.metrics.epochs_trained}, loss=${this.metrics.final_loss.toFixed(4)}}`;
+    const valInfo = this.metrics && this.metrics.has_heldout_val ? `, val_loss=${this.metrics.gen_loss.toFixed(4)}` : '';
+    return `LityxModel{name="${this.name}", preset="${this.preset}", format="lai-v${this.version}", precision="${this.precision}", layers=${this.cfg.n_layers}, d_model=${this.cfg.d_model}, heads=${this.cfg.n_heads}, vocab=${this.cfg.vocab_size}, params=${this.metrics.total_params}, epochs=${this.metrics.epochs_trained}, loss=${this.metrics.final_loss.toFixed(4)}${valInfo}}`;
   }
 
   encode(text) {
@@ -301,16 +597,14 @@ class LaiJsModel {
   }
 
   generate(prompt, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
-    let ids = this.encodeChatPrompt(prompt);
-    if (ids.length >= this.cfg.max_seq_len) ids = ids.slice(0, this.cfg.max_seq_len - 1);
+    const ids = clampPromptKeepTail(this.encodeChatPrompt(prompt), this.cfg.max_seq_len - 1);
     return this.generateFromIds(ids, maxNewTokens, temperature, topK, topP, repeatPenalty);
   }
 
   generateFromIds(promptIds, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
     const D = this.cfg.d_model, H = this.cfg.n_heads, HD = D / H, HALF = HD >> 1, F = this.cfg.d_ff, V = this.cfg.vocab_size;
     const attnScale = 1.0 / Math.sqrt(HD);
-    let ids = Array.isArray(promptIds) ? promptIds.slice() : [1, 3, 4];
-    if (ids.length >= this.cfg.max_seq_len) ids = ids.slice(0, this.cfg.max_seq_len - 1);
+    const ids = clampPromptKeepTail(Array.isArray(promptIds) && promptIds.length > 0 ? promptIds : [1, 3, 4], this.cfg.max_seq_len - 1);
 
     const kCache = Array.from({ length: this.cfg.n_layers }, () => new Float32Array(this.cfg.max_seq_len * D));
     const vCache = Array.from({ length: this.cfg.n_layers }, () => new Float32Array(this.cfg.max_seq_len * D));
@@ -398,13 +692,13 @@ class LaiJsModel {
       if (pendingUtf8 > 0) logits[2] = logits[3] = -1e9;
       let validCount = 0;
       for (let vIdx = 6; vIdx < V; vIdx++) {
-        if (this.tokNextPending[vIdx * 4 + pendingUtf8] < 0) logits[vIdx] = -1e9;
+        if (this.tokNextPending[vIdx * 8 + pendingUtf8] < 0) logits[vIdx] = -1e9;
         else validCount++;
       }
       if (validCount === 0 && pendingUtf8 > 0) {
         for (let b = 0x80; b <= 0xbf; b++) {
           const vid = 6 + b;
-          if (vid < V) logits[vid] = Math.max(logits[vid], -50);
+          if (vid < V && this.tokNextPending[vid * 8 + pendingUtf8] >= 0) logits[vid] = Math.max(logits[vid], -50);
         }
       }
       if (repeatPenalty > 1.0 && generated.length > 0) {
@@ -456,7 +750,7 @@ class LaiJsModel {
         for (let i = 0; i < cand.length; i++) { acc += cand[i][0]; if (r <= acc) { nextId = cand[i][1]; break; } }
       }
       if (nextId === 2 || nextId === 3) break;
-      const np = this.tokNextPending[nextId * 4 + pendingUtf8];
+      const np = this.tokNextPending[nextId * 8 + pendingUtf8];
       pendingUtf8 = np >= 0 ? np : 0;
       generated.push(nextId);
       if (nextId >= 6 && nextId < this.idToBytes.length) outChunks.push(this.idToBytes[nextId]);

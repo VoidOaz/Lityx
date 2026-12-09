@@ -19,6 +19,7 @@ extern "C" func lityx_rt_ai_ask_opts(id: u64, prompt_ptr: *u8, prompt_len: usize
 extern "C" func lityx_rt_ai_info(id: u64) -> str
 extern "C" func lityx_rt_ai_enable_pack(id: u64, pack_ptr: *u8, pack_len: usize, deep: bool) -> bool
 extern "C" func lityx_rt_ai_destroy(id: u64) -> void
+extern "C" func lityx_rt_ai_free_str(s: str) -> void
 
 public func create(name: str) -> AiModel {
     let mid = lityx_rt_ai_create(name.ptr, name.len)

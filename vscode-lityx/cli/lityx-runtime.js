@@ -249,7 +249,7 @@ function ensureNativeAiBinary(baseDir, throwOnError = true) {
   const srcPacks = path.join(rtDir, 'lityx_knowledge_packs.hpp');
   const mtimeKey = [srcMain, srcEngine, srcHdr, srcPacks]
     .map((p) => { try { const s = fs.statSync(p); return `${Math.trunc(s.mtimeMs)}:${s.size}`; } catch { return '0'; } })
-    .join('_').replace(/[^a-zA-Z0-9_]/g, '') + `_${process.platform}_${process.arch}_avx2fma_v5_knowledge_packs`;
+    .join('_').replace(/[^a-zA-Z0-9_]/g, '') + `_${process.platform}_${process.arch}_avx2fma_gpu_v7_automl`;
   const binExt = process.platform === 'win32' ? '.exe' : '';
   let hash = 2166136261;
   for (let i = 0; i < mtimeKey.length; i++) hash = ((hash ^ mtimeKey.charCodeAt(i)) * 16777619) >>> 0;
@@ -1006,7 +1006,12 @@ function createRuntimeEnv(baseDir, deps) {
         return { __struct: 'AiModel', id };
       },
       set_epochs: (m, epochs) => { const st = aiModels.get(m.id); if (st) st.epochs = Math.max(0, Math.trunc(Number(epochs))); },
-      set_precision: (m, prec) => { const st = aiModels.get(m.id); if (st) st.precision = String(prec).toLowerCase() === 'f16' ? 'f16' : 'f32'; },
+      set_precision: (m, prec) => {
+        const st = aiModels.get(m.id);
+        if (!st) return;
+        const p = String(prec || '').toLowerCase();
+        st.precision = (p === 'q8' || p === 'q8_0' || p === 'int8') ? 'q8' : (p === 'f16' ? 'f16' : 'f32');
+      },
       set_system: (m, sys) => { const st = aiModels.get(m.id); if (st) st.system = String(sys || ''); },
       enable: (m, ...packs) => {
         const st = aiModels.get(m.id); if (!st) return false;
@@ -1100,7 +1105,10 @@ function createRuntimeEnv(baseDir, deps) {
     set_name: (n) => { trainerState.name = String(n || 'lityx-trainer'); },
     set_preset: (p) => { trainerState.preset = String(p || 'auto'); },
     set_epochs: (e) => { trainerState.epochs = Math.max(0, Math.trunc(Number(e))); },
-    set_precision: (p) => { trainerState.precision = String(p).toLowerCase() === 'f16' ? 'f16' : 'f32'; },
+    set_precision: (p) => {
+      const lp = String(p || '').toLowerCase();
+      trainerState.precision = (lp === 'q8' || lp === 'q8_0' || lp === 'int8') ? 'q8' : (lp === 'f16' ? 'f16' : 'f32');
+    },
     set_system: (s) => { trainerState.system = String(s || ''); },
     enable: (...packs) => {
       for (const p of packs) {
