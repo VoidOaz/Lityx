@@ -77,5 +77,19 @@
       "ai.free(model)"
     ],
     "description": "Train a local Lityx Transformer AI model from .json or .jsonl and save .lai"
+  },
+  "Train AI With Knowledge Packs": {
+    "prefix": "trainpack",
+    "body": [
+      "import std.io",
+      "import std:aimath",
+      "import std:ailang",
+      "",
+      "trainer.set_name(\"${1:lityx-ai}\")",
+      "trainer.enable(ailang)",
+      "trainer.deep aimath",
+      "trainer.train(\"${2:veriler.jsonl}\")"
+    ],
+    "description": "Train a Lityx AI model using built-in knowledge libraries (aimath, ailang, aiscience, etc.)"
   }
 }

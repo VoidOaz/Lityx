@@ -1,5 +1,5 @@
 use lityx_ast::*;
-use lityx_lexer::{Token, TokenKind};
+use lityx_lexer::{FStrTokenPart, Lexer, Token, TokenKind};
 use lityx_span::{Diagnostic, Span};
 
 pub struct Parser {
@@ -124,6 +124,28 @@ impl Parser {
         }
     }
 
+    fn expect_member(&mut self, context: &str) -> Option<(String, Span)> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Ident(name) => {
+                self.advance();
+                Some((name, tok.span))
+            }
+            TokenKind::New => {
+                self.advance();
+                Some(("new".to_string(), tok.span))
+            }
+            _ => {
+                self.diagnostics.push(Diagnostic::error(
+                    "E0102",
+                    format!("Expected identifier for {}, found '{}'", context, tok.lexeme),
+                    tok.span,
+                ));
+                None
+            }
+        }
+    }
+
     fn consume(&mut self, expected: &TokenKind, msg: &str) -> Option<Token> {
         if std::mem::discriminant(self.peek_kind()) == std::mem::discriminant(expected) {
             Some(self.advance())
@@ -174,6 +196,18 @@ impl Parser {
         Some((parts, span))
     }
 
+    fn parse_import_path(&mut self) -> Option<(Vec<String>, Span)> {
+        let (first, mut span) = self.expect_ident("module path")?;
+        let mut parts = vec![first];
+        while matches!(self.peek_kind(), TokenKind::Dot | TokenKind::Colon) {
+            self.advance();
+            let (seg, seg_span) = self.expect_ident("module segment")?;
+            span = span.merge(seg_span);
+            parts.push(seg);
+        }
+        Some((parts, span))
+    }
+
     fn parse_package_decl(&mut self) -> PackageDecl {
         if !matches!(self.peek_kind(), TokenKind::Package) {
             let span = self.current_span();
@@ -204,7 +238,7 @@ impl Parser {
         let start = self.current_span();
         if matches!(self.peek_kind(), TokenKind::Import) {
             self.advance();
-            let (path, mut end_span) = self.parse_dotted_path()?;
+            let (path, mut end_span) = self.parse_import_path()?;
             let alias = if matches!(self.peek_kind(), TokenKind::As) {
                 self.advance();
                 let (a, s) = self.expect_ident("import alias")?;
@@ -221,9 +255,9 @@ impl Parser {
                 span: start.merge(end_span),
             })
         } else {
-            // `from std.math import sqrt, abs`
+            // `from std.math import sqrt, abs` or `from std:aimath import ...`
             self.advance(); // `from`
-            let (path, _) = self.parse_dotted_path()?;
+            let (path, _) = self.parse_import_path()?;
             self.consume(&TokenKind::Import, "Expected `import` after module path")?;
             let mut symbols = Vec::new();
             let (first_sym, mut end_span) = self.expect_ident("imported symbol")?;
@@ -318,7 +352,7 @@ impl Parser {
 
     fn parse_function(&mut self, is_public: bool, attributes: Vec<Attribute>) -> Option<FunctionDecl> {
         let start = self.advance().span; // `func`
-        let (name, _) = self.expect_ident("function name")?;
+        let (name, _) = self.expect_member("function name")?;
         let params = self.parse_param_list()?;
         let return_type = if matches!(self.peek_kind(), TokenKind::Arrow) {
             self.advance();
@@ -381,10 +415,20 @@ impl Parser {
             };
             self.consume(&TokenKind::Colon, "Expected `:` after parameter name")?;
             let ty = self.parse_type()?;
-            let p_span = p_start.merge(ty.span);
+            let mut p_end = ty.span;
+            let default_expr = if matches!(self.peek_kind(), TokenKind::Eq) {
+                self.advance();
+                let def = self.parse_expr(0)?;
+                p_end = def.span;
+                Some(def)
+            } else {
+                None
+            };
+            let p_span = p_start.merge(p_end);
             params.push(Param {
                 name,
                 ty,
+                default_expr,
                 span: p_span,
             });
             if matches!(self.peek_kind(), TokenKind::Comma) {
@@ -394,6 +438,47 @@ impl Parser {
             }
         }
         self.consume(&TokenKind::RParen, "Expected `)` after parameters")?;
+        Some(params)
+    }
+
+    fn parse_lambda_params(&mut self, open: &TokenKind, close: &TokenKind) -> Option<Vec<LambdaParam>> {
+        self.consume(open, "Expected lambda parameter list start")?;
+        let mut params = Vec::new();
+        while std::mem::discriminant(self.peek_kind()) != std::mem::discriminant(close)
+            && !matches!(self.peek_kind(), TokenKind::Eof)
+        {
+            let p_start = self.current_span();
+            let (name, name_span) = self.expect_ident("lambda parameter")?;
+            let mut p_end = name_span;
+            let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
+                self.advance();
+                let t = self.parse_type()?;
+                p_end = t.span;
+                Some(t)
+            } else {
+                None
+            };
+            let default_expr = if matches!(self.peek_kind(), TokenKind::Eq) {
+                self.advance();
+                let def = self.parse_expr(0)?;
+                p_end = def.span;
+                Some(def)
+            } else {
+                None
+            };
+            params.push(LambdaParam {
+                name,
+                ty,
+                default_expr,
+                span: p_start.merge(p_end),
+            });
+            if matches!(self.peek_kind(), TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.consume(close, "Expected lambda parameter list end")?;
         Some(params)
     }
 
@@ -656,6 +741,37 @@ impl Parser {
         match self.peek_kind() {
             TokenKind::Let | TokenKind::Var => {
                 let mutable = matches!(self.advance().kind, TokenKind::Var);
+                if !mutable && matches!(self.peek_kind(), TokenKind::LParen) {
+                    self.advance();
+                    let mut names = Vec::new();
+                    while !matches!(self.peek_kind(), TokenKind::RParen | TokenKind::Eof) {
+                        let (n, n_span) = self.expect_ident("variable name in tuple destructuring")?;
+                        let mut end_sp = n_span;
+                        let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
+                            self.advance();
+                            let t = self.parse_type()?;
+                            end_sp = t.span;
+                            Some(t)
+                        } else {
+                            None
+                        };
+                        names.push((n, ty, n_span.merge(end_sp)));
+                        if matches!(self.peek_kind(), TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.consume(&TokenKind::RParen, "Expected `)` in tuple destructuring")?;
+                    self.consume(&TokenKind::Eq, "Expected `=` in tuple destructuring")?;
+                    let init = self.parse_expr(0)?;
+                    let span = start.merge(init.span);
+                    self.expect_stmt_end();
+                    return Some(Stmt {
+                        kind: StmtKind::LetTuple { names, init },
+                        span,
+                    });
+                }
                 let (name, _) = self.expect_ident("variable name")?;
                 let ty = if matches!(self.peek_kind(), TokenKind::Colon) {
                     self.advance();
@@ -707,13 +823,21 @@ impl Parser {
             }
             TokenKind::For => {
                 self.advance();
-                let (var_name, _) = self.expect_ident("loop variable")?;
+                let (first_var, _) = self.expect_ident("loop variable")?;
+                let (index_name, var_name) = if matches!(self.peek_kind(), TokenKind::Comma) {
+                    self.advance();
+                    let (item_var, _) = self.expect_ident("loop item variable")?;
+                    (Some(first_var), item_var)
+                } else {
+                    (None, first_var)
+                };
                 self.consume(&TokenKind::In, "Expected `in` in `for` loop")?;
                 let iterable = self.parse_expr(0)?;
                 let body = self.parse_block()?;
                 let span = start.merge(body.span);
                 Some(Stmt {
                     kind: StmtKind::For {
+                        index_name,
                         var_name,
                         iterable,
                         body,
@@ -827,6 +951,37 @@ impl Parser {
                             op,
                             value,
                         },
+                        span,
+                    })
+                } else if matches!(expr.kind, ExprKind::Field { .. })
+                    && matches!(
+                        self.peek_kind(),
+                        TokenKind::Ident(_)
+                            | TokenKind::StringLit(_)
+                            | TokenKind::IntLit(_)
+                            | TokenKind::FloatLit(_)
+                            | TokenKind::True
+                            | TokenKind::False
+                            | TokenKind::LParen
+                            | TokenKind::LBracket
+                    )
+                {
+                    let mut args = vec![self.parse_expr(0)?];
+                    while matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                        args.push(self.parse_expr(0)?);
+                    }
+                    let end_span = args.last().map(|a| a.span).unwrap_or(expr.span);
+                    let span = expr.span.merge(end_span);
+                    self.expect_stmt_end();
+                    Some(Stmt {
+                        kind: StmtKind::Expr(Expr {
+                            kind: ExprKind::Call {
+                                callee: Box::new(expr),
+                                args,
+                            },
+                            span,
+                        }),
                         span,
                     })
                 } else {
@@ -964,24 +1119,25 @@ impl Parser {
 
     fn peek_binary_op(&self) -> Option<(BinaryOp, u8)> {
         match self.peek_kind() {
-            TokenKind::Or | TokenKind::PipePipe => Some((BinaryOp::Or, 2)),
-            TokenKind::And | TokenKind::AmpAmp => Some((BinaryOp::And, 3)),
-            TokenKind::EqEq => Some((BinaryOp::Eq, 4)),
-            TokenKind::BangEq => Some((BinaryOp::Ne, 4)),
-            TokenKind::Lt => Some((BinaryOp::Lt, 4)),
-            TokenKind::LtEq => Some((BinaryOp::Le, 4)),
-            TokenKind::Gt => Some((BinaryOp::Gt, 4)),
-            TokenKind::GtEq => Some((BinaryOp::Ge, 4)),
-            TokenKind::Pipe => Some((BinaryOp::BitOr, 5)),
-            TokenKind::Caret => Some((BinaryOp::BitXor, 6)),
-            TokenKind::Amp => Some((BinaryOp::BitAnd, 7)),
-            TokenKind::Shl => Some((BinaryOp::Shl, 8)),
-            TokenKind::Shr => Some((BinaryOp::Shr, 8)),
-            TokenKind::Plus => Some((BinaryOp::Add, 9)),
-            TokenKind::Minus => Some((BinaryOp::Sub, 9)),
-            TokenKind::Star => Some((BinaryOp::Mul, 10)),
-            TokenKind::Slash => Some((BinaryOp::Div, 10)),
-            TokenKind::Percent => Some((BinaryOp::Mod, 10)),
+            TokenKind::QuestionQuestion => Some((BinaryOp::NullCoalesce, 2)),
+            TokenKind::Or | TokenKind::PipePipe => Some((BinaryOp::Or, 3)),
+            TokenKind::And | TokenKind::AmpAmp => Some((BinaryOp::And, 4)),
+            TokenKind::EqEq => Some((BinaryOp::Eq, 5)),
+            TokenKind::BangEq => Some((BinaryOp::Ne, 5)),
+            TokenKind::Lt => Some((BinaryOp::Lt, 5)),
+            TokenKind::LtEq => Some((BinaryOp::Le, 5)),
+            TokenKind::Gt => Some((BinaryOp::Gt, 5)),
+            TokenKind::GtEq => Some((BinaryOp::Ge, 5)),
+            TokenKind::Pipe => Some((BinaryOp::BitOr, 6)),
+            TokenKind::Caret => Some((BinaryOp::BitXor, 7)),
+            TokenKind::Amp => Some((BinaryOp::BitAnd, 8)),
+            TokenKind::Shl => Some((BinaryOp::Shl, 9)),
+            TokenKind::Shr => Some((BinaryOp::Shr, 9)),
+            TokenKind::Plus => Some((BinaryOp::Add, 10)),
+            TokenKind::Minus => Some((BinaryOp::Sub, 10)),
+            TokenKind::Star => Some((BinaryOp::Mul, 11)),
+            TokenKind::Slash => Some((BinaryOp::Div, 11)),
+            TokenKind::Percent => Some((BinaryOp::Mod, 11)),
             _ => None,
         }
     }
@@ -1091,7 +1247,12 @@ impl Parser {
                 }
                 TokenKind::Dot => {
                     self.advance();
-                    let (field, f_span) = self.expect_ident("field name")?;
+                    let (field, f_span) = if let TokenKind::IntLit(n) = self.peek_kind().clone() {
+                        let s = self.advance().span;
+                        (n.to_string(), s)
+                    } else {
+                        self.expect_member("field name")?
+                    };
                     let span = expr.span.merge(f_span);
                     expr = Expr {
                         kind: ExprKind::Field {
@@ -1166,6 +1327,32 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::FString(raw_parts) => {
+                self.advance();
+                let mut parts = Vec::new();
+                for rp in raw_parts {
+                    match rp {
+                        FStrTokenPart::Lit(s) => parts.push(FStrPart::Lit(s)),
+                        FStrTokenPart::Expr(raw) => {
+                            let toks = match Lexer::new(&raw).tokenize() {
+                                Ok(t) => t,
+                                Err(diags) => {
+                                    self.diagnostics.extend(diags);
+                                    return None;
+                                }
+                            };
+                            let mut sub = Parser::new(toks);
+                            let e = sub.parse_expr(0);
+                            self.diagnostics.extend(sub.diagnostics);
+                            parts.push(FStrPart::Expr(e?));
+                        }
+                    }
+                }
+                Some(Expr {
+                    kind: ExprKind::FStr(parts),
+                    span: tok.span,
+                })
+            }
             TokenKind::Null => {
                 self.advance();
                 Some(Expr {
@@ -1179,6 +1366,87 @@ impl Parser {
                     kind: ExprKind::SelfExpr,
                     span: tok.span,
                 })
+            }
+            TokenKind::Func => {
+                self.advance();
+                let params = self.parse_lambda_params(&TokenKind::LParen, &TokenKind::RParen)?;
+                let return_type = if matches!(self.peek_kind(), TokenKind::Arrow) {
+                    self.advance();
+                    Some(self.parse_type()?)
+                } else {
+                    None
+                };
+                let block = self.parse_block()?;
+                let end = block.span;
+                Some(Expr {
+                    kind: ExprKind::Lambda {
+                        params,
+                        return_type,
+                        body: LambdaBody::Block(block),
+                    },
+                    span: tok.span.merge(end),
+                })
+            }
+            TokenKind::PipePipe => {
+                self.advance();
+                let (body, end) = if matches!(self.peek_kind(), TokenKind::LBrace) {
+                    let b = self.parse_block()?;
+                    let s = b.span;
+                    (LambdaBody::Block(b), s)
+                } else {
+                    let e = self.parse_expr(0)?;
+                    let s = e.span;
+                    (LambdaBody::Expr(Box::new(e)), s)
+                };
+                Some(Expr {
+                    kind: ExprKind::Lambda {
+                        params: Vec::new(),
+                        return_type: None,
+                        body,
+                    },
+                    span: tok.span.merge(end),
+                })
+            }
+            TokenKind::Pipe => {
+                let params = self.parse_lambda_params(&TokenKind::Pipe, &TokenKind::Pipe)?;
+                let (body, end) = if matches!(self.peek_kind(), TokenKind::LBrace) {
+                    let b = self.parse_block()?;
+                    let s = b.span;
+                    (LambdaBody::Block(b), s)
+                } else {
+                    let e = self.parse_expr(0)?;
+                    let s = e.span;
+                    (LambdaBody::Expr(Box::new(e)), s)
+                };
+                Some(Expr {
+                    kind: ExprKind::Lambda {
+                        params,
+                        return_type: None,
+                        body,
+                    },
+                    span: tok.span.merge(end),
+                })
+            }
+            TokenKind::If => {
+                let if_stmt = self.parse_if_stmt()?;
+                let sp = if_stmt.span;
+                if let StmtKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } = if_stmt.kind
+                {
+                    Some(Expr {
+                        kind: ExprKind::IfExpr {
+                            cond: Box::new(cond),
+                            then_block,
+                            else_block,
+                        },
+                        span: sp,
+                    })
+                } else {
+                    None
+                }
             }
             TokenKind::Cast => {
                 self.advance();
@@ -1223,7 +1491,7 @@ impl Parser {
                     let mut end_span = tok.span;
                     while matches!(self.peek_kind(), TokenKind::ColonColon) {
                         self.advance();
-                        let (seg, seg_span) = self.expect_ident("path segment")?;
+                        let (seg, seg_span) = self.expect_member("path segment")?;
                         segments.push(seg);
                         end_span = seg_span;
                     }
@@ -1267,9 +1535,31 @@ impl Parser {
             }
             TokenKind::LParen => {
                 self.advance();
-                let inner = self.parse_expr(0)?;
+                if matches!(self.peek_kind(), TokenKind::RParen) {
+                    let end = self.advance().span;
+                    return Some(Expr {
+                        kind: ExprKind::Tuple(Vec::new()),
+                        span: tok.span.merge(end),
+                    });
+                }
+                let first = self.parse_expr(0)?;
+                if matches!(self.peek_kind(), TokenKind::Comma) {
+                    let mut elems = vec![first];
+                    while matches!(self.peek_kind(), TokenKind::Comma) {
+                        self.advance();
+                        if matches!(self.peek_kind(), TokenKind::RParen) {
+                            break;
+                        }
+                        elems.push(self.parse_expr(0)?);
+                    }
+                    let end = self.consume(&TokenKind::RParen, "Expected `)`")?.span;
+                    return Some(Expr {
+                        kind: ExprKind::Tuple(elems),
+                        span: tok.span.merge(end),
+                    });
+                }
                 self.consume(&TokenKind::RParen, "Expected `)`")?;
-                Some(inner)
+                Some(first)
             }
             TokenKind::LBracket => {
                 self.advance();

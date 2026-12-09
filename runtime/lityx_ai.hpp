@@ -53,6 +53,24 @@ LityxStrSlice lityx_rt_ai_info(uint64_t id);
 void lityx_rt_ai_destroy(uint64_t id);
 int32_t lityx_rt_ai_runai_repl(const uint8_t* lai_ptr, size_t lai_len);
 
+// Knowledge pack & built-in trainer C ABI
+bool lityx_rt_ai_enable_pack(uint64_t id, const uint8_t* pack_ptr, size_t pack_len, bool deep);
+void lityx_rt_ai_trainer_reset();
+bool lityx_rt_ai_trainer_enable(const uint8_t* pack_ptr, size_t pack_len, bool deep);
+void lityx_rt_ai_trainer_set_name(const uint8_t* name_ptr, size_t name_len);
+void lityx_rt_ai_trainer_set_preset(const uint8_t* preset_ptr, size_t preset_len);
+void lityx_rt_ai_trainer_set_epochs(int64_t epochs);
+void lityx_rt_ai_trainer_set_precision(const uint8_t* prec_ptr, size_t prec_len);
+void lityx_rt_ai_trainer_set_system(const uint8_t* sys_ptr, size_t sys_len);
+bool lityx_rt_ai_trainer_train(
+    const uint8_t* dataset_ptr,
+    size_t dataset_len,
+    const uint8_t* out_lai_ptr,
+    size_t out_lai_len
+);
+LityxStrSlice lityx_rt_ai_trainer_ask(const uint8_t* prompt_ptr, size_t prompt_len);
+LityxStrSlice lityx_rt_ai_trainer_info();
+
 } // extern "C"
 
 #ifdef __cplusplus
@@ -95,6 +113,11 @@ struct HardwareProfile {
 struct TrainingExample {
     std::string prompt;
     std::string response;
+};
+
+struct KnowledgePackSpec {
+    std::string name;
+    bool deep = false;
 };
 
 struct ChatTurn {
@@ -186,15 +209,35 @@ public:
     void train(const std::vector<std::string>& corpus, uint32_t max_vocab_size);
     std::vector<uint32_t> encode(const std::string& text) const;
     std::vector<uint32_t> encode_cached(const std::string& text, void* chunk_cache_ptr) const;
-    std::vector<uint32_t> encode_chat_sample(const std::string& prompt, const std::string& response, size_t& prompt_len_out, void* chunk_cache_ptr = nullptr) const;
-    std::vector<uint32_t> encode_chat_prompt(const std::string& prompt) const;
-    std::vector<uint32_t> encode_conversation_prompt(const std::vector<ChatTurn>& history, uint32_t max_ctx_tokens) const;
+    std::vector<uint32_t> encode_chat_sample(
+        const std::string& prompt,
+        const std::string& response,
+        size_t& prompt_len_out,
+        void* chunk_cache_ptr = nullptr,
+        const std::string& system_prompt = ""
+    ) const;
+    std::vector<uint32_t> encode_chat_prompt(
+        const std::string& prompt,
+        const std::string& system_prompt = ""
+    ) const;
+    std::vector<uint32_t> encode_conversation_prompt(
+        const std::vector<ChatTurn>& history,
+        uint32_t max_ctx_tokens,
+        const std::string& system_prompt = ""
+    ) const;
     std::string decode(const std::vector<uint32_t>& ids) const;
     std::string decode_token(uint32_t id) const;
 
     uint32_t vocab_size() const { return static_cast<uint32_t>(id_to_bytes_.size()); }
     const std::vector<MergePair>& merges() const { return merges_; }
     const std::vector<std::string>& vocab_bytes() const { return id_to_bytes_; }
+
+    // UTF-8 token FSM metadata for valid multi-byte decoding (Turkish & Unicode safe)
+    bool token_allowed_at_boundary(uint32_t id) const;
+    bool token_valid_with_pending(uint32_t id, int pending_cont, int& next_pending) const;
+    bool is_raw_nonascii_byte(uint32_t id) const {
+        return id >= (BYTE_OFFSET + 0x80U) && id < BASE_VOCAB;
+    }
 
     void load_raw(std::vector<std::string> id_to_bytes, std::vector<MergePair> merges);
 
@@ -203,6 +246,8 @@ private:
     std::vector<MergePair> merges_;
     void rebuild_merge_lookup();
     std::vector<std::pair<uint64_t, uint32_t>> merge_lookup_;
+    std::vector<uint8_t> tok_boundary_ok_;   // 1 if token is valid starting at UTF-8 boundary
+    std::vector<int8_t> tok_next_pending_;   // resulting pending continuation bytes from boundary (-1 if invalid)
     int64_t find_merge(uint32_t a, uint32_t b) const;
 };
 
@@ -311,6 +356,9 @@ public:
     void set_precision(ModelPrecision prec) { precision_ = prec; }
     void set_preset(const std::string& preset) { preset_ = preset; }
     void set_system_prompt(const std::string& sys) { system_prompt_ = sys; }
+    bool enable_knowledge_pack(const std::string& pack_name, bool deep = false);
+    void clear_knowledge_packs() { enabled_packs_.clear(); }
+    const std::vector<KnowledgePackSpec>& enabled_packs() const { return enabled_packs_; }
 
     static HardwareProfile probe_hardware(const std::string& storage_probe_path = ".");
     static std::vector<TrainingExample> load_dataset(const std::string& path, std::string& err_out);
@@ -372,6 +420,7 @@ private:
     uint32_t format_version_ = 2;
     uint64_t created_unix_sec_ = 0;
     int64_t requested_epochs_ = 0; // 0 = auto
+    std::vector<KnowledgePackSpec> enabled_packs_;
 
     TransformerConfig cfg_;
     TrainMetrics metrics_;
@@ -436,6 +485,35 @@ private:
     );
 
     void forward_step_kv(uint32_t token_id, uint32_t pos, KVCache& cache, std::vector<float>& logits_out);
+    void init_kv_cache(KVCache& cache) const;
+    void clone_kv_prefix(const KVCache& src, uint32_t prefix_len, KVCache& dst) const;
+    uint32_t sample_next_token_utf8(
+        std::vector<float>& logits,
+        const std::vector<uint32_t>& generated,
+        int pending_utf8_cont,
+        float temperature,
+        uint32_t top_k,
+        float top_p,
+        float min_p,
+        float repeat_penalty,
+        uint64_t& rng_state,
+        double* out_token_logp = nullptr
+    ) const;
+    std::string run_rollout_from_prefix(
+        const KVCache& prefix_cache,
+        const std::vector<float>& prefix_logits,
+        uint32_t prefix_pos,
+        KVCache& scratch_cache,
+        uint32_t max_new_tokens,
+        float temperature,
+        uint32_t top_k,
+        float top_p,
+        float repeat_penalty,
+        uint64_t seed_val,
+        double& out_avg_logp,
+        bool& out_clean_eos,
+        const std::function<void(const std::string&)>& piece_cb = nullptr
+    );
 };
 
 int run_interactive_chat(const std::string& lai_path);

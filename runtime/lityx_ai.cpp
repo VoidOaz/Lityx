@@ -1,4 +1,5 @@
 #include "lityx_ai.hpp"
+#include "lityx_knowledge_packs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <io.h>
 #include <windows.h>
 #include <winioctl.h>
 #if defined(_MSC_VER)
@@ -161,6 +163,9 @@ std::string to_lower_utf8(const std::string& s) {
             if (c0 == 0xC3U && c1 == 0x9CU) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xBCU)); i += 2; continue; } // Ü -> ü
             if (c0 == 0xC3U && c1 == 0x96U) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xB6U)); i += 2; continue; } // Ö -> ö
             if (c0 == 0xC3U && c1 == 0x87U) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xA7U)); i += 2; continue; } // Ç -> ç
+            if (c0 == 0xC3U && c1 == 0x82U) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xA2U)); i += 2; continue; } // Â -> â
+            if (c0 == 0xC3U && c1 == 0x8EU) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xAEU)); i += 2; continue; } // Î -> î
+            if (c0 == 0xC3U && c1 == 0x9BU) { out.push_back(static_cast<char>(0xC3U)); out.push_back(static_cast<char>(0xBBU)); i += 2; continue; } // Û -> û
         }
         out.push_back(s[i++]);
     }
@@ -186,10 +191,99 @@ std::string fold_turkish_ascii(const std::string& s) {
             if (c0 == 0xC3U && c1 == 0xBCU) { out.push_back('u'); i += 2; continue; } // ü -> u
             if (c0 == 0xC3U && c1 == 0xB6U) { out.push_back('o'); i += 2; continue; } // ö -> o
             if (c0 == 0xC3U && c1 == 0xA7U) { out.push_back('c'); i += 2; continue; } // ç -> c
+            if (c0 == 0xC3U && c1 == 0xA2U) { out.push_back('a'); i += 2; continue; } // â -> a
+            if (c0 == 0xC3U && c1 == 0xAEU) { out.push_back('i'); i += 2; continue; } // î -> i
+            if (c0 == 0xC3U && c1 == 0xBBU) { out.push_back('u'); i += 2; continue; } // û -> u
         }
         out.push_back(low[i++]);
     }
     return out;
+}
+
+bool is_valid_utf8_bytes(const std::string& s) {
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        unsigned char b0 = static_cast<unsigned char>(s[i]);
+        if (b0 < 0x80U) {
+            ++i;
+            continue;
+        }
+        size_t need = 0;
+        if (b0 >= 0xC2U && b0 <= 0xDFU) need = 2;
+        else if (b0 >= 0xE0U && b0 <= 0xEFU) need = 3;
+        else if (b0 >= 0xF0U && b0 <= 0xF4U) need = 4;
+        else return false;
+        if (i + need > n) return false;
+        for (size_t k = 1; k < need; ++k) {
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0U) != 0x80U) return false;
+        }
+        i += need;
+    }
+    return true;
+}
+
+std::string sanitize_utf8(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        unsigned char b0 = static_cast<unsigned char>(s[i]);
+        if (b0 < 0x80U) {
+            out.push_back(static_cast<char>(b0));
+            ++i;
+            continue;
+        }
+        size_t need = 0;
+        if (b0 >= 0xC2U && b0 <= 0xDFU) need = 2;
+        else if (b0 >= 0xE0U && b0 <= 0xEFU) need = 3;
+        else if (b0 >= 0xF0U && b0 <= 0xF4U) need = 4;
+        if (need > 0 && i + need <= n) {
+            bool ok = true;
+            for (size_t k = 1; k < need; ++k) {
+                if ((static_cast<unsigned char>(s[i + k]) & 0xC0U) != 0x80U) { ok = false; break; }
+            }
+            if (ok) {
+                out.append(s, i, need);
+                i += need;
+                continue;
+            }
+        }
+        ++i;
+    }
+    return out;
+}
+
+bool read_utf8_console_line(std::string& out) {
+#if defined(_WIN32)
+    if (_isatty(_fileno(stdin))) {
+        HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+        if (hIn != INVALID_HANDLE_VALUE && hIn != nullptr) {
+            std::wstring wbuf(4096, L'\0');
+            DWORD nread = 0;
+            if (ReadConsoleW(hIn, wbuf.data(), static_cast<DWORD>(wbuf.size()), &nread, nullptr)) {
+                if (nread == 0) return false;
+                while (nread > 0 && (wbuf[nread - 1] == L'\n' || wbuf[nread - 1] == L'\r')) {
+                    --nread;
+                }
+                if (nread == 0) {
+                    out.clear();
+                    return true;
+                }
+                int need = WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), static_cast<int>(nread), nullptr, 0, nullptr, nullptr);
+                if (need > 0) {
+                    out.resize(static_cast<size_t>(need));
+                    WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), static_cast<int>(nread), out.data(), need, nullptr, nullptr);
+                    return true;
+                }
+            }
+        }
+    }
+#endif
+    if (!std::getline(std::cin, out)) return false;
+    if (!out.empty() && out.back() == '\r') out.pop_back();
+    return true;
 }
 
 std::string trim_str(const std::string& s) {
@@ -904,6 +998,7 @@ BpeTokenizer::BpeTokenizer() {
     for (uint32_t b = 0; b < 256; ++b) {
         id_to_bytes_[BYTE_OFFSET + b] = std::string(1, static_cast<char>(b));
     }
+    rebuild_merge_lookup();
 }
 
 void BpeTokenizer::rebuild_merge_lookup() {
@@ -915,6 +1010,69 @@ void BpeTokenizer::rebuild_merge_lookup() {
     }
     std::sort(merge_lookup_.begin(), merge_lookup_.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    const size_t vsz = id_to_bytes_.size();
+    tok_boundary_ok_.assign(vsz, 0);
+    tok_next_pending_.assign(vsz, -1);
+    for (size_t id = 0; id < vsz; ++id) {
+        if (id < NUM_SPECIAL) {
+            tok_boundary_ok_[id] = (id == TOK_EOS) ? 1 : 0;
+            tok_next_pending_[id] = (id == TOK_EOS) ? 0 : -1;
+            continue;
+        }
+        const std::string& bytes = id_to_bytes_[id];
+        if (bytes.empty()) continue;
+        int st = 0;
+        bool ok = true;
+        for (unsigned char b : bytes) {
+            if (st > 0) {
+                if ((b & 0xC0U) != 0x80U) { ok = false; break; }
+                --st;
+            } else {
+                if (b < 0x80U) st = 0;
+                else if (b >= 0xC2U && b <= 0xDFU) st = 1;
+                else if (b >= 0xE0U && b <= 0xEFU) st = 2;
+                else if (b >= 0xF0U && b <= 0xF4U) st = 3;
+                else { ok = false; break; }
+            }
+        }
+        tok_boundary_ok_[id] = ok ? 1 : 0;
+        tok_next_pending_[id] = ok ? static_cast<int8_t>(st) : -1;
+    }
+}
+
+bool BpeTokenizer::token_allowed_at_boundary(uint32_t id) const {
+    if (id >= tok_boundary_ok_.size()) return false;
+    return tok_boundary_ok_[id] != 0;
+}
+
+bool BpeTokenizer::token_valid_with_pending(uint32_t id, int pending_cont, int& next_pending) const {
+    if (id >= id_to_bytes_.size()) return false;
+    if (pending_cont <= 0) {
+        if (id < tok_boundary_ok_.size() && tok_boundary_ok_[id]) {
+            next_pending = static_cast<int>(tok_next_pending_[id]);
+            return true;
+        }
+        return false;
+    }
+    if (id < NUM_SPECIAL) return false;
+    const std::string& bytes = id_to_bytes_[id];
+    if (bytes.empty()) return false;
+    int st = pending_cont;
+    for (unsigned char b : bytes) {
+        if (st > 0) {
+            if ((b & 0xC0U) != 0x80U) return false;
+            --st;
+        } else {
+            if (b < 0x80U) st = 0;
+            else if (b >= 0xC2U && b <= 0xDFU) st = 1;
+            else if (b >= 0xE0U && b <= 0xEFU) st = 2;
+            else if (b >= 0xF0U && b <= 0xF4U) st = 3;
+            else return false;
+        }
+    }
+    next_pending = st;
+    return true;
 }
 
 int64_t BpeTokenizer::find_merge(uint32_t a, uint32_t b) const {
@@ -936,7 +1094,101 @@ void BpeTokenizer::train(const std::vector<std::string>& corpus, uint32_t max_vo
         return;
     }
 
-    // Split corpus into word-like chunks (keeping leading space with word, GPT-2/Llama BPE style)
+    // Step 1: Collect all valid multi-byte UTF-8 codepoints (Turkish letters, Unicode symbols, etc.)
+    // Pre-merging them as atomic tokens ensures Turkish chars (ı, İ, ö, Ö, ü, Ü, ğ, Ğ, ş, Ş, ç, Ç)
+    // are never broken across BPE subword boundaries or suppressed by byte-level penalties.
+    std::unordered_map<std::string, uint32_t> mb_freq;
+    mb_freq.reserve(512);
+    for (const auto& text : corpus) {
+        for (size_t i = 0; i < text.size();) {
+            unsigned char b0 = static_cast<unsigned char>(text[i]);
+            if (b0 < 0x80U) {
+                ++i;
+                continue;
+            }
+            size_t need = 0;
+            if (b0 >= 0xC2U && b0 <= 0xDFU) need = 2;
+            else if (b0 >= 0xE0U && b0 <= 0xEFU) need = 3;
+            else if (b0 >= 0xF0U && b0 <= 0xF4U) need = 4;
+            if (need > 0 && i + need <= text.size()) {
+                bool ok = true;
+                for (size_t k = 1; k < need; ++k) {
+                    if ((static_cast<unsigned char>(text[i + k]) & 0xC0U) != 0x80U) { ok = false; break; }
+                }
+                if (ok) {
+                    mb_freq[text.substr(i, need)] += 1;
+                    i += need;
+                    continue;
+                }
+            }
+            ++i;
+        }
+    }
+
+    static const char* kTurkishUtf8[] = {
+        "\xC3\xA7", "\xC3\x87", // ç Ç
+        "\xC4\x9F", "\xC4\x9E", // ğ Ğ
+        "\xC4\xB1", "\xC4\xB0", // ı İ
+        "\xC3\xB6", "\xC3\x96", // ö Ö
+        "\xC5\x9F", "\xC5\x9E", // ş Ş
+        "\xC3\xBC", "\xC3\x9C", // ü Ü
+    };
+    const uint32_t total_budget = max_vocab_size - BASE_VOCAB;
+    if (total_budget >= 48) {
+        for (const char* tr_ch : kTurkishUtf8) {
+            auto it = mb_freq.find(tr_ch);
+            if (it == mb_freq.end()) mb_freq.emplace(tr_ch, 1U);
+            else it->second += 1000U;
+        }
+    }
+
+    std::vector<std::pair<uint32_t, std::string>> mb_ranked;
+    mb_ranked.reserve(mb_freq.size());
+    for (const auto& kv : mb_freq) {
+        mb_ranked.emplace_back(kv.second, kv.first);
+    }
+    std::sort(mb_ranked.begin(), mb_ranked.end(),
+              [](const auto& a, const auto& b) {
+                  if (a.first != b.first) return a.first > b.first;
+                  return a.second < b.second;
+              });
+
+    const uint32_t utf8_merge_cap = std::max<uint32_t>(
+        std::min<uint32_t>(total_budget, 24U),
+        (total_budget * 45U) / 100U);
+    std::unordered_map<uint64_t, uint32_t> pre_pair_to_id;
+    std::unordered_map<std::string, uint32_t> utf8_cp_to_id;
+    pre_pair_to_id.reserve(512);
+    utf8_cp_to_id.reserve(512);
+
+    for (const auto& item : mb_ranked) {
+        if (merges_.size() >= utf8_merge_cap || id_to_bytes_.size() >= max_vocab_size) break;
+        const std::string& cp_bytes = item.second;
+        if (cp_bytes.size() < 2) continue;
+        // Ensure intermediate merges + final merge fit in remaining cap
+        if (merges_.size() + (cp_bytes.size() - 1) > utf8_merge_cap ||
+            id_to_bytes_.size() + (cp_bytes.size() - 1) > max_vocab_size) {
+            continue;
+        }
+        uint32_t cur = BYTE_OFFSET + static_cast<uint32_t>(static_cast<unsigned char>(cp_bytes[0]));
+        for (size_t k = 1; k < cp_bytes.size(); ++k) {
+            uint32_t rhs = BYTE_OFFSET + static_cast<uint32_t>(static_cast<unsigned char>(cp_bytes[k]));
+            uint64_t key = (static_cast<uint64_t>(cur) << 32) | static_cast<uint64_t>(rhs);
+            auto it = pre_pair_to_id.find(key);
+            if (it != pre_pair_to_id.end()) {
+                cur = it->second;
+            } else {
+                uint32_t nid = static_cast<uint32_t>(id_to_bytes_.size());
+                id_to_bytes_.push_back(id_to_bytes_[cur] + id_to_bytes_[rhs]);
+                merges_.push_back({cur, rhs, nid});
+                pre_pair_to_id.emplace(key, nid);
+                cur = nid;
+            }
+        }
+        utf8_cp_to_id.emplace(cp_bytes, cur);
+    }
+
+    // Step 2: Split corpus into word-like chunks (keeping leading space with word, GPT-2/Llama BPE style)
     std::unordered_map<std::string, uint32_t> chunk_freq;
     chunk_freq.reserve(std::min<size_t>(131072, corpus.size() * 4 + 256));
     for (const auto& text : corpus) {
@@ -951,13 +1203,12 @@ void BpeTokenizer::train(const std::vector<std::string>& corpus, uint32_t max_vo
             } else {
                 while (i < text.size() && text[i] != ' ' && text[i] != '\n') ++i;
             }
-            if (i - start >= 2 && i - start <= 48) {
+            if (i - start >= 2 && i - start <= 64) {
                 chunk_freq[text.substr(start, i - start)] += 1;
             }
         }
     }
 
-    // For very large corpora (100K+ rows), retain top 16,384 most frequent chunks so BPE trains in <0.3s
     std::vector<std::pair<uint32_t, std::string>> ranked;
     ranked.reserve(chunk_freq.size());
     for (auto& kv : chunk_freq) {
@@ -982,19 +1233,34 @@ void BpeTokenizer::train(const std::vector<std::string>& corpus, uint32_t max_vo
     for (const auto& item : ranked) {
         WordSeq ws;
         ws.freq = item.first;
-        ws.ids.reserve(item.second.size());
-        for (unsigned char c : item.second) {
-            ws.ids.push_back(BYTE_OFFSET + static_cast<uint32_t>(c));
+        const std::string& s = item.second;
+        ws.ids.reserve(s.size());
+        for (size_t i = 0; i < s.size();) {
+            unsigned char b0 = static_cast<unsigned char>(s[i]);
+            if (b0 >= 0x80U) {
+                size_t need = (b0 >= 0xC2U && b0 <= 0xDFU) ? 2 :
+                              (b0 >= 0xE0U && b0 <= 0xEFU) ? 3 :
+                              (b0 >= 0xF0U && b0 <= 0xF4U) ? 4 : 0;
+                if (need > 0 && i + need <= s.size()) {
+                    auto it = utf8_cp_to_id.find(s.substr(i, need));
+                    if (it != utf8_cp_to_id.end()) {
+                        ws.ids.push_back(it->second);
+                        i += need;
+                        continue;
+                    }
+                }
+            }
+            ws.ids.push_back(BYTE_OFFSET + static_cast<uint32_t>(b0));
+            ++i;
         }
         if (ws.ids.size() >= 2) {
             seqs.push_back(std::move(ws));
         }
     }
 
-    const uint32_t target_merges = max_vocab_size - BASE_VOCAB;
     std::unordered_map<uint64_t, uint64_t> pair_counts;
     pair_counts.reserve(16384);
-    for (uint32_t step = 0; step < target_merges; ++step) {
+    while (id_to_bytes_.size() < max_vocab_size) {
         pair_counts.clear();
         for (const auto& ws : seqs) {
             if (ws.ids.size() < 2) continue;
@@ -1013,6 +1279,8 @@ void BpeTokenizer::train(const std::vector<std::string>& corpus, uint32_t max_vo
             uint32_t r = static_cast<uint32_t>(kv.first & 0xFFFFFFFFU);
             if (l < id_to_bytes_.size() && r < id_to_bytes_.size() &&
                 id_to_bytes_[l].size() + id_to_bytes_[r].size() <= 24) {
+                // Only merge tokens that form valid UTF-8 sequences (never split multi-byte Turkish chars)
+                if (!is_valid_utf8_bytes(id_to_bytes_[l] + id_to_bytes_[r])) continue;
                 best_cnt = kv.second;
                 best_key = kv.first;
             }
@@ -1080,7 +1348,7 @@ std::vector<uint32_t> BpeTokenizer::encode_cached(const std::string& text, void*
         }
 
         const size_t clen = pos - start;
-        if (cache && clen <= 48) {
+        if (cache && clen <= 64) {
             key_buf.assign(text, start, clen);
             auto it = cache->find(key_buf);
             if (it != cache->end()) {
@@ -1109,7 +1377,7 @@ std::vector<uint32_t> BpeTokenizer::encode_cached(const std::string& text, void*
             chunk.erase(chunk.begin() + static_cast<std::ptrdiff_t>(best_idx + 1));
         }
 
-        if (cache && clen <= 48 && cache->size() < 65536) {
+        if (cache && clen <= 64 && cache->size() < 65536) {
             cache->emplace(key_buf, chunk);
         }
         out.insert(out.end(), chunk.begin(), chunk.end());
@@ -1121,13 +1389,23 @@ std::vector<uint32_t> BpeTokenizer::encode_chat_sample(
     const std::string& prompt,
     const std::string& response,
     size_t& prompt_len_out,
-    void* chunk_cache_ptr
+    void* chunk_cache_ptr,
+    const std::string& system_prompt
 ) const {
     auto p_toks = encode_cached(prompt, chunk_cache_ptr);
     auto r_toks = encode_cached(response, chunk_cache_ptr);
+    std::vector<uint32_t> s_toks;
+    if (!system_prompt.empty()) {
+        s_toks = encode_cached(system_prompt, chunk_cache_ptr);
+    }
     std::vector<uint32_t> seq;
-    seq.reserve(p_toks.size() + r_toks.size() + 4);
+    seq.reserve(p_toks.size() + r_toks.size() + s_toks.size() + 6);
     seq.push_back(TOK_BOS);
+    if (!s_toks.empty()) {
+        seq.push_back(TOK_SEP);
+        seq.insert(seq.end(), s_toks.begin(), s_toks.end());
+        seq.push_back(TOK_SEP);
+    }
     seq.push_back(TOK_USER);
     seq.insert(seq.end(), p_toks.begin(), p_toks.end());
     seq.push_back(TOK_BOT);
@@ -1137,11 +1415,23 @@ std::vector<uint32_t> BpeTokenizer::encode_chat_sample(
     return seq;
 }
 
-std::vector<uint32_t> BpeTokenizer::encode_chat_prompt(const std::string& prompt) const {
+std::vector<uint32_t> BpeTokenizer::encode_chat_prompt(
+    const std::string& prompt,
+    const std::string& system_prompt
+) const {
     auto p_toks = encode(prompt);
+    std::vector<uint32_t> s_toks;
+    if (!system_prompt.empty()) {
+        s_toks = encode(system_prompt);
+    }
     std::vector<uint32_t> seq;
-    seq.reserve(p_toks.size() + 3);
+    seq.reserve(p_toks.size() + s_toks.size() + 5);
     seq.push_back(TOK_BOS);
+    if (!s_toks.empty()) {
+        seq.push_back(TOK_SEP);
+        seq.insert(seq.end(), s_toks.begin(), s_toks.end());
+        seq.push_back(TOK_SEP);
+    }
     seq.push_back(TOK_USER);
     seq.insert(seq.end(), p_toks.begin(), p_toks.end());
     seq.push_back(TOK_BOT);
@@ -1150,16 +1440,33 @@ std::vector<uint32_t> BpeTokenizer::encode_chat_prompt(const std::string& prompt
 
 std::vector<uint32_t> BpeTokenizer::encode_conversation_prompt(
     const std::vector<ChatTurn>& history,
-    uint32_t max_ctx_tokens
+    uint32_t max_ctx_tokens,
+    const std::string& system_prompt
 ) const {
     std::vector<ChatTurn> cleaned;
-    cleaned.reserve(history.size());
+    cleaned.reserve(history.size() + 1);
+    bool has_explicit_system = false;
     for (const auto& t : history) {
         std::string c = trim_str(t.content);
-        if (!c.empty()) cleaned.push_back({to_lower_ascii(t.role), std::move(c)});
+        if (!c.empty()) {
+            std::string rl = to_lower_ascii(t.role);
+            if (rl == "system") has_explicit_system = true;
+            cleaned.push_back({std::move(rl), std::move(c)});
+        }
     }
     if (cleaned.empty()) {
-        return {TOK_BOS, TOK_USER, TOK_BOT};
+        return encode_chat_prompt("", system_prompt);
+    }
+
+    std::vector<uint32_t> sys_prefix;
+    if (!has_explicit_system && !system_prompt.empty()) {
+        auto s_toks = encode(system_prompt);
+        if (!s_toks.empty()) {
+            sys_prefix.reserve(s_toks.size() + 2);
+            sys_prefix.push_back(TOK_SEP);
+            sys_prefix.insert(sys_prefix.end(), s_toks.begin(), s_toks.end());
+            sys_prefix.push_back(TOK_SEP);
+        }
     }
 
     // Encode each turn into its token block and pack from newest backwards within budget
@@ -1187,7 +1494,7 @@ std::vector<uint32_t> BpeTokenizer::encode_conversation_prompt(
 
     const size_t budget = std::max<size_t>(16, max_ctx_tokens);
     std::vector<size_t> selected_rev;
-    size_t used = 2; // BOS + trailing BOT
+    size_t used = 2 + sys_prefix.size(); // BOS + sys_prefix + trailing BOT
     for (size_t i = turn_blocks.size(); i-- > 0;) {
         size_t sz = turn_blocks[i].size();
         if (used + sz <= budget || selected_rev.empty()) {
@@ -1201,6 +1508,9 @@ std::vector<uint32_t> BpeTokenizer::encode_conversation_prompt(
     std::vector<uint32_t> seq;
     seq.reserve(std::min(budget + 4, used + 2));
     seq.push_back(TOK_BOS);
+    if (!sys_prefix.empty() && sys_prefix.size() + 4 < budget) {
+        seq.insert(seq.end(), sys_prefix.begin(), sys_prefix.end());
+    }
     for (size_t ri = selected_rev.size(); ri-- > 0;) {
         const auto& blk = turn_blocks[selected_rev[ri]];
         seq.insert(seq.end(), blk.begin(), blk.end());
@@ -1232,7 +1542,7 @@ std::string BpeTokenizer::decode(const std::vector<uint32_t>& ids) const {
             out += id_to_bytes_[id];
         }
     }
-    return out;
+    return sanitize_utf8(out);
 }
 
 void BpeTokenizer::load_raw(std::vector<std::string> id_to_bytes, std::vector<MergePair> merges) {
@@ -2542,6 +2852,7 @@ double LityxNeuralEngine::forward_backward_seq(
         uint32_t target = tokens[t + 1] < V ? tokens[t + 1] : 0;
 
         float log_z = std::log(sum_e + 1e-12f);
+        float log_z_full = max_l + log_z;
         float tgt_sh = lr[target] - max_l;
         float mean_sh = sum_shifted / static_cast<float>(V);
         double nll = static_cast<double>(log_z) -
@@ -2549,8 +2860,11 @@ double LityxNeuralEngine::forward_backward_seq(
                      static_cast<double>(label_smoothing) * static_cast<double>(mean_sh);
         if (nll < 0.0) nll = 0.0;
 
+        // Logit Z-loss regularization (1e-4 * (log Z)^2) prevents logit drift & improves f16 stability
+        constexpr float Z_LOSS_COEFF = 1.0e-4f;
+        const float z_grad_factor = 1.0f + 2.0f * Z_LOSS_COEFF * std::max(-15.0f, std::min(15.0f, log_z_full));
         const float base_neg = w * ls_other;
-        const float w_inv_s = w * inv_s;
+        const float w_inv_s = w * inv_s * z_grad_factor;
         v = 0;
 #if defined(__AVX2__)
         __m256 vwinvs = _mm256_set1_ps(w_inv_s);
@@ -3297,12 +3611,86 @@ AutoHyperParams LityxNeuralEngine::select_optimal_hyperparams(
     return finalists[best_idx];
 }
 
+bool LityxNeuralEngine::enable_knowledge_pack(const std::string& pack_name, bool deep) {
+    std::string norm = normalize_pack_name(pack_name);
+    if (!is_valid_knowledge_pack(norm)) {
+        std::cerr << "[Lityx AI] Error: Unknown knowledge pack '" << pack_name
+                  << "'. Available: aimath, ailang, aiscience, aicode, ailogic, aiturkce, aihistory, aigeo, aicompute, aihealth, aiecon, aichat, aiall.\n";
+        return false;
+    }
+    if (norm == "aiall") {
+        for (const auto& m : list_knowledge_packs()) {
+            enable_knowledge_pack(m.name, deep);
+        }
+        return true;
+    }
+    for (auto& existing : enabled_packs_) {
+        if (existing.name == norm) {
+            if (deep) existing.deep = true;
+            return true;
+        }
+    }
+    enabled_packs_.push_back({norm, deep});
+    return true;
+}
+
 bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const std::string& out_lai_path) {
-    hw_ = probe_hardware(out_lai_path);
+    std::string resolved_out = out_lai_path;
+    if (resolved_out.empty()) {
+        if (!dataset_path.empty()) {
+            std::filesystem::path dp(dataset_path);
+            resolved_out = (dp.parent_path() / (dp.stem().string() + ".lai")).string();
+        }
+        if (resolved_out.empty()) resolved_out = "model.lai";
+    }
+
+    hw_ = probe_hardware(resolved_out);
     std::string err;
-    auto dataset = load_dataset(dataset_path, err);
+    std::vector<TrainingExample> user_dataset;
+    if (!dataset_path.empty()) {
+        user_dataset = load_dataset(dataset_path, err);
+        if (user_dataset.empty()) {
+            std::cerr << "[Lityx AI] Error: " << err << "\n";
+            return false;
+        }
+    } else if (enabled_packs_.empty()) {
+        std::cerr << "[Lityx AI] Error: No dataset path or knowledge pack specified.\n";
+        return false;
+    }
+
+    std::vector<TrainingExample> dataset;
+    size_t user_pair_count = user_dataset.size();
+    size_t pack_pair_count = 0;
+    std::set<std::string> seen_prompts;
+
+    for (const auto& ex : user_dataset) {
+        std::string key = fold_turkish_ascii(trim_str(ex.prompt));
+        if (!key.empty()) seen_prompts.insert(key);
+        dataset.push_back(ex);
+    }
+
+    if (!enabled_packs_.empty()) {
+        std::vector<std::pair<std::string, std::string>> pack_pairs;
+        for (const auto& spec : enabled_packs_) {
+            append_knowledge_pack_examples(spec.name, spec.deep, pack_pairs);
+        }
+        for (auto& kv : pack_pairs) {
+            std::string key = fold_turkish_ascii(trim_str(kv.first));
+            if (!key.empty() && seen_prompts.count(key) > 0) continue;
+            if (!key.empty()) seen_prompts.insert(key);
+            dataset.push_back(TrainingExample{std::move(kv.first), std::move(kv.second)});
+            ++pack_pair_count;
+        }
+        // Keep user dataset responsive when mixed with large built-in deep packs
+        if (user_pair_count > 0 && user_pair_count * 4 < pack_pair_count) {
+            for (const auto& ex : user_dataset) {
+                dataset.push_back(ex);
+            }
+        }
+    }
+
     if (dataset.empty()) {
-        std::cerr << "[Lityx AI] Error: " << err << "\n";
+        std::cerr << "[Lityx AI] Error: Combined training dataset is empty.\n";
         return false;
     }
 
@@ -3314,15 +3702,20 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
     AutoHyperParams hp = select_optimal_hyperparams(
         dataset, dataset_path, ssd_ws_dir.string(), candidates_eval, finalists_probed);
 
-    // SSD-backed BPE cache keyed by dataset path, size, row count, sample fingerprint, and target_vocab
+    // SSD-backed BPE cache keyed by dataset path, enabled packs, size, row count, sample fingerprint, and target_vocab
     uint64_t ds_hash = 14695981039346656037ULL;
     ds_hash = fnv1a_update(ds_hash, dataset_path.data(), dataset_path.size());
     std::error_code fsec;
-    uint64_t ds_size = std::filesystem::file_size(dataset_path, fsec);
+    uint64_t ds_size = dataset_path.empty() ? 0ULL : std::filesystem::file_size(dataset_path, fsec);
     uint64_t ds_rows = static_cast<uint64_t>(dataset.size());
     ds_hash = fnv1a_update(ds_hash, &ds_size, sizeof(ds_size));
     ds_hash = fnv1a_update(ds_hash, &ds_rows, sizeof(ds_rows));
     ds_hash = fnv1a_update(ds_hash, &hp.target_vocab, sizeof(hp.target_vocab));
+    for (const auto& sp : enabled_packs_) {
+        ds_hash = fnv1a_update(ds_hash, sp.name.data(), sp.name.size());
+        uint8_t dflag = sp.deep ? 1U : 0U;
+        ds_hash = fnv1a_update(ds_hash, &dflag, 1);
+    }
     ds_hash = fnv1a_update(ds_hash, dataset[0].prompt.data(), std::min<size_t>(16, dataset[0].prompt.size()));
     ds_hash = fnv1a_update(ds_hash, dataset.back().response.data(), std::min<size_t>(16, dataset.back().response.size()));
     std::string bpe_cache_path = (ssd_ws_dir / ("bpe_" + std::to_string(ds_hash) + ".bin")).string();
@@ -3331,7 +3724,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
     {
         std::ifstream bfs(bpe_cache_path, std::ios::binary);
         uint32_t magic = 0, vsz = 0, msz = 0;
-        if (bfs && bfs.read(reinterpret_cast<char*>(&magic), 4) && magic == 0x42504532U &&
+        if (bfs && bfs.read(reinterpret_cast<char*>(&magic), 4) && magic == 0x42504533U &&
             bfs.read(reinterpret_cast<char*>(&vsz), 4) && bfs.read(reinterpret_cast<char*>(&msz), 4) &&
             vsz >= BpeTokenizer::BASE_VOCAB && vsz <= 32768 && msz <= vsz) {
             std::vector<std::string> vb(vsz);
@@ -3365,7 +3758,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
         tokenizer_.train(corpus, hp.target_vocab);
         std::ofstream bfs(bpe_cache_path, std::ios::binary);
         if (bfs) {
-            uint32_t magic = 0x42504532U;
+            uint32_t magic = 0x42504533U;
             uint32_t vsz = static_cast<uint32_t>(tokenizer_.vocab_bytes().size());
             uint32_t msz = static_cast<uint32_t>(tokenizer_.merges().size());
             bfs.write(reinterpret_cast<const char*>(&magic), 4);
@@ -3449,7 +3842,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                 auto push_variant = [&](const std::string& p_text) {
                     if (p_text.empty()) return;
                     EncodedVariant ev;
-                    ev.tokens = tokenizer_.encode_chat_sample(p_text, ex.response, ev.prompt_len, &chunk_cache);
+                    ev.tokens = tokenizer_.encode_chat_sample(p_text, ex.response, ev.prompt_len, &chunk_cache, system_prompt_);
                     if (ev.tokens.size() >= 3) sg.variants.push_back(std::move(ev));
                 };
                 push_variant(ex.prompt);
@@ -3490,7 +3883,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
             for (size_t di = b; di < e; ++di) {
                 const auto& ex = dataset[di];
                 size_t plen = 0;
-                auto toks = tokenizer_.encode_chat_sample(ex.prompt, ex.response, plen, &chunk_cache);
+                auto toks = tokenizer_.encode_chat_sample(ex.prompt, ex.response, plen, &chunk_cache, system_prompt_);
                 if (toks.size() > cfg_.max_seq_len) toks.resize(cfg_.max_seq_len);
                 if (toks.size() < 3) continue;
                 if (plen >= toks.size()) plen = toks.size() - 2;
@@ -3533,7 +3926,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                                                            : make_keyword_prompt(ex.prompt);
         if (probe_p.empty()) probe_p = strip_punct(fold_turkish_ascii(ex.prompt));
         EncodedVariant vp;
-        vp.tokens = tokenizer_.encode_chat_sample(probe_p.empty() ? ex.prompt : probe_p, ex.response, vp.prompt_len);
+        vp.tokens = tokenizer_.encode_chat_sample(probe_p.empty() ? ex.prompt : probe_p, ex.response, vp.prompt_len, nullptr, system_prompt_);
         if (vp.tokens.size() >= 3) val_probes.push_back(std::move(vp));
     }
 
@@ -3551,19 +3944,32 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
         std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
 
+    const std::string& effective_out_lai = resolved_out;
     const uint64_t ram_budget_bytes = (hw_.ram_free_mb > 0 ? hw_.ram_free_mb : 2048ULL) * 1024ULL * 1024ULL;
     const bool use_ssd_ckpt_spill = (params > 15000000ULL) || (est_bytes * 6ULL > ram_budget_bytes);
-    const std::string ssd_ckpt_path = out_lai_path + ".ckpt.tmp";
+    const std::string ssd_ckpt_path = effective_out_lai + ".ckpt.tmp";
 
     std::cout << "=================================================================\n";
-    std::cout << " Lityx Neural AI Engine v2.3 — High-Speed Generalized Trainer\n";
+    std::cout << " Lityx Neural AI Engine v2.4 — High-Speed Generalized Trainer\n";
     std::cout << "=================================================================\n";
     std::cout << " Model Name   : " << name_ << " (preset: " << preset_
               << ", format: .lai v2, precision: " << (precision_ == ModelPrecision::F16 ? "f16" : "f32") << ")\n";
-    std::cout << " Dataset      : " << dataset_path << " (" << dataset.size() << " pairs, "
-              << num_sequences << (compact_mode ? " compact-CSR seqs, " : " sequences, ")
+    std::cout << " Dataset      : " << (dataset_path.empty() ? "(built-in knowledge packs)" : dataset_path)
+              << " (" << dataset.size() << " pairs";
+    if (pack_pair_count > 0) {
+        std::cout << ": " << user_pair_count << " user + " << pack_pair_count << " pack";
+    }
+    std::cout << ", " << num_sequences << (compact_mode ? " compact-CSR seqs, " : " sequences, ")
               << tokens_per_epoch << " tok/epoch)\n";
-    std::cout << " Output File  : " << out_lai_path << " (est. ~" << format_bytes(est_bytes) << ")\n";
+    if (!enabled_packs_.empty()) {
+        std::cout << " Knowledge    : ";
+        for (size_t pi = 0; pi < enabled_packs_.size(); ++pi) {
+            if (pi > 0) std::cout << ", ";
+            std::cout << "std:" << enabled_packs_[pi].name << (enabled_packs_[pi].deep ? "[deep]" : "");
+        }
+        std::cout << "\n";
+    }
+    std::cout << " Output File  : " << effective_out_lai << " (est. ~" << format_bytes(est_bytes) << ")\n";
     std::cout << " Architecture : " << cfg_.n_layers << "L | d=" << cfg_.d_model
               << " | heads=" << cfg_.n_heads << " | ff=" << cfg_.d_ff
               << " | vocab=" << cfg_.vocab_size << " | params=" << params << "\n";
@@ -3701,6 +4107,33 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
     std::vector<LayerWeights> best_layers;
     bool has_ssd_ckpt = false;
 
+    // Exponential Moving Average (EMA) shadow weights for smoother generalization
+    const bool use_ema = !use_ssd_ckpt_spill;
+    std::vector<float> ema_tok_emb;
+    std::vector<float> ema_rms_final;
+    std::vector<LayerWeights> ema_layers;
+    std::vector<std::vector<float>*> ema_ptrs;
+    if (use_ema) {
+        ema_tok_emb = tok_emb_;
+        ema_rms_final = rms_final_;
+        ema_layers = layers_;
+        ema_ptrs.reserve(trefs.size());
+        ema_ptrs.push_back(&ema_tok_emb);
+        ema_ptrs.push_back(&ema_rms_final);
+        for (size_t l = 0; l < cfg_.n_layers; ++l) {
+            auto& el = ema_layers[l];
+            ema_ptrs.push_back(&el.rms_att);
+            ema_ptrs.push_back(&el.wq);
+            ema_ptrs.push_back(&el.wk);
+            ema_ptrs.push_back(&el.wv);
+            ema_ptrs.push_back(&el.wo);
+            ema_ptrs.push_back(&el.rms_ffn);
+            ema_ptrs.push_back(&el.w_gate);
+            ema_ptrs.push_back(&el.w_up);
+            ema_ptrs.push_back(&el.w_down);
+        }
+    }
+
     std::vector<size_t> order(num_sequences);
     std::iota(order.begin(), order.end(), 0);
     std::mt19937_64 shuffle_rng(20261208ULL);
@@ -3730,6 +4163,55 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
         double vsum = 0.0;
         for (double vl : worker_vloss) vsum += vl;
         return vsum / static_cast<double>(val_probes.size());
+    };
+
+    auto eval_raw_and_ema_checkpoint = [&](bool count_patience) {
+        double raw_val = eval_validation();
+        double chosen_val = raw_val;
+        bool ema_won = false;
+        if (use_ema) {
+            std::swap(tok_emb_, ema_tok_emb);
+            std::swap(rms_final_, ema_rms_final);
+            std::swap(layers_, ema_layers);
+            double ema_val = eval_validation();
+            if (std::isfinite(ema_val) && (!std::isfinite(raw_val) || ema_val <= raw_val)) {
+                chosen_val = ema_val;
+                ema_won = true;
+            }
+            if (std::isfinite(chosen_val) && chosen_val + 0.0015 < best_gen_loss) {
+                best_gen_loss = chosen_val;
+                if (count_patience) no_improve_evals = 0;
+                if (ema_won) {
+                    best_tok_emb = tok_emb_;
+                    best_rms_final = rms_final_;
+                    best_layers = layers_;
+                } else {
+                    best_tok_emb = ema_tok_emb;
+                    best_rms_final = ema_rms_final;
+                    best_layers = ema_layers;
+                }
+            } else if (count_patience && actual_epochs >= std::max<uint32_t>(compact_mode ? 2 : 12, epochs / 3)) {
+                ++no_improve_evals;
+            }
+            std::swap(tok_emb_, ema_tok_emb);
+            std::swap(rms_final_, ema_rms_final);
+            std::swap(layers_, ema_layers);
+        } else {
+            if (std::isfinite(raw_val) && raw_val + 0.0015 < best_gen_loss) {
+                best_gen_loss = raw_val;
+                if (count_patience) no_improve_evals = 0;
+                if (use_ssd_ckpt_spill) {
+                    has_ssd_ckpt = save_lai(ssd_ckpt_path);
+                } else {
+                    best_tok_emb = tok_emb_;
+                    best_rms_final = rms_final_;
+                    best_layers = layers_;
+                }
+            } else if (count_patience && actual_epochs >= std::max<uint32_t>(compact_mode ? 2 : 12, epochs / 3)) {
+                ++no_improve_evals;
+            }
+        }
+        last_gen_loss = chosen_val;
     };
 
     for (uint32_t ep = 1; ep <= epochs; ++ep) {
@@ -3881,13 +4363,16 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
             const float one_m_b1 = 1.0f - beta1;
             const float one_m_b2 = 1.0f - beta2;
 
-            // Multi-threaded AVX2+FMA AdamW update across tensors
+            // Multi-threaded AVX2+FMA AdamW update across tensors (+ EMA shadow weights)
+            const float ema_decay = std::min(0.995f, (1.0f + static_cast<float>(step)) / (10.0f + static_cast<float>(step)));
+            const float one_m_ema = 1.0f - ema_decay;
             pool_->parallel_for(trefs.size(), [&](size_t ti_b, size_t ti_e) {
                 for (size_t ti = ti_b; ti < ti_e; ++ti) {
                     float* w = trefs[ti].w->data();
                     const float* g = trefs[ti].g->data();
                     float* m = trefs[ti].m->data();
                     float* v = trefs[ti].v->data();
+                    float* ema_w = use_ema ? ema_ptrs[ti]->data() : nullptr;
                     const float wd = trefs[ti].wd;
                     const size_t n = trefs[ti].w->size();
                     const float wd_scale = 1.0f - lr * wd;
@@ -3903,6 +4388,8 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                     const __m256 vlr = _mm256_set1_ps(lr);
                     const __m256 veps = _mm256_set1_ps(eps);
                     const __m256 vwds = _mm256_set1_ps(wd_scale);
+                    const __m256 vedec = _mm256_set1_ps(ema_decay);
+                    const __m256 v1med = _mm256_set1_ps(one_m_ema);
                     for (; i + 7 < n; i += 8) {
                         __m256 gi = _mm256_mul_ps(_mm256_loadu_ps(g + i), vclip);
                         __m256 mi = fmadd256_ps(v1mb1, gi, _mm256_mul_ps(vb1, _mm256_loadu_ps(m + i)));
@@ -3916,6 +4403,11 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                         if (wd > 0.0f) wi = _mm256_mul_ps(wi, vwds);
                         wi = _mm256_sub_ps(wi, _mm256_div_ps(_mm256_mul_ps(vlr, m_hat), denom));
                         _mm256_storeu_ps(w + i, wi);
+                        if (ema_w) {
+                            __m256 ew = _mm256_loadu_ps(ema_w + i);
+                            ew = fmadd256_ps(v1med, wi, _mm256_mul_ps(vedec, ew));
+                            _mm256_storeu_ps(ema_w + i, ew);
+                        }
                     }
 #endif
                     for (; i < n; ++i) {
@@ -3930,6 +4422,9 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                         if (wd > 0.0f) wi *= wd_scale;
                         wi -= lr * m_hat / (std::sqrt(v_hat) + eps);
                         w[i] = wi;
+                        if (ema_w) {
+                            ema_w[i] = ema_decay * ema_w[i] + one_m_ema * wi;
+                        }
                     }
                 }
             });
@@ -3942,17 +4437,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
                 bool mid_eval = (steps_per_epoch >= 400 && step_in_ep == steps_per_epoch / 2);
                 if (mid_eval) {
                     last_epoch_loss = epoch_loss / static_cast<double>(std::max<size_t>(1, epoch_count));
-                    last_gen_loss = eval_validation();
-                    if (std::isfinite(last_gen_loss) && last_gen_loss + 0.0015 < best_gen_loss) {
-                        best_gen_loss = last_gen_loss;
-                        if (use_ssd_ckpt_spill) {
-                            has_ssd_ckpt = save_lai(ssd_ckpt_path);
-                        } else {
-                            best_tok_emb = tok_emb_;
-                            best_rms_final = rms_final_;
-                            best_layers = layers_;
-                        }
-                    }
+                    eval_raw_and_ema_checkpoint(false);
                 }
                 if (since_print >= 0.55 || mid_eval) {
                     double cur_tr = epoch_loss / static_cast<double>(std::max<size_t>(1, epoch_count));
@@ -3982,21 +4467,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
         // Periodically evaluate generalization loss on unseen probes to stop memorization early
         bool do_eval = (ep == 1) || (ep == epochs) || (ep % eval_interval == 0);
         if (do_eval) {
-            last_gen_loss = eval_validation();
-
-            if (std::isfinite(last_gen_loss) && last_gen_loss + 0.0015 < best_gen_loss) {
-                best_gen_loss = last_gen_loss;
-                no_improve_evals = 0;
-                if (use_ssd_ckpt_spill) {
-                    has_ssd_ckpt = save_lai(ssd_ckpt_path);
-                } else {
-                    best_tok_emb = tok_emb_;
-                    best_rms_final = rms_final_;
-                    best_layers = layers_;
-                }
-            } else if (ep >= std::max<uint32_t>(compact_mode ? 2 : 12, epochs / 3)) {
-                ++no_improve_evals;
-            }
+            eval_raw_and_ema_checkpoint(true);
 
             // Early stopping: prevents rote memorization ("ne fazla ne az")
             double gen_gap = last_gen_loss - last_epoch_loss;
@@ -4037,7 +4508,7 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
             last_gen_loss = best_gen_loss;
         }
         std::filesystem::remove(ssd_ckpt_path, tec);
-    } else if (!use_ssd_ckpt_spill && !best_tok_emb.empty() && best_gen_loss < last_gen_loss) {
+    } else if (!use_ssd_ckpt_spill && !best_tok_emb.empty() && best_gen_loss <= last_gen_loss) {
         tok_emb_ = std::move(best_tok_emb);
         rms_final_ = std::move(best_rms_final);
         layers_ = std::move(best_layers);
@@ -4052,20 +4523,20 @@ bool LityxNeuralEngine::train_on_dataset(const std::string& dataset_path, const 
     metrics_.final_loss = last_gen_loss > 0.0 ? last_gen_loss : last_epoch_loss;
     metrics_.elapsed_sec = std::chrono::duration<double>(t_end - t_start).count();
 
-    if (!save_lai(out_lai_path)) {
-        std::cerr << "[Lityx AI] Error: Failed to save trained model to '" << out_lai_path << "'.\n";
+    if (!save_lai(effective_out_lai)) {
+        std::cerr << "[Lityx AI] Error: Failed to save trained model to '" << effective_out_lai << "'.\n";
         return false;
     }
 
-    uint64_t final_bytes = std::filesystem::file_size(out_lai_path, fsec);
+    uint64_t final_bytes = std::filesystem::file_size(effective_out_lai, fsec);
     std::cout << "-----------------------------------------------------------------\n";
     std::cout << " Training complete in " << format_duration(metrics_.elapsed_sec)
               << (early_stopped ? " [Early-Stopped: Optimal Generalization]" : "")
               << " | GenLoss: " << std::fixed << std::setprecision(4) << metrics_.final_loss
               << " (PPL: " << std::setprecision(2) << std::exp(std::min(20.0, metrics_.final_loss)) << ")\n";
-    std::cout << " Saved native neural model -> " << out_lai_path
+    std::cout << " Saved native neural model -> " << effective_out_lai
               << " (" << format_bytes(final_bytes) << ")\n";
-    std::cout << " Chat locally via: lx runai " << out_lai_path << "\n";
+    std::cout << " Chat locally via: lx runai " << effective_out_lai << "\n";
     std::cout << "=================================================================\n";
     std::cout.flush();
     return true;
@@ -4286,8 +4757,43 @@ bool LityxNeuralEngine::load_lai(const std::string& lai_path, std::string* err_o
 }
 
 // ============================================================================
-// Autoregressive KV-Cache Inference
+// Autoregressive KV-Cache Inference (AVX2+FMA Vectorized + Prefix Cache + UTF-8 FSM)
 // ============================================================================
+void LityxNeuralEngine::init_kv_cache(KVCache& cache) const {
+    cache.max_len = cfg_.max_seq_len;
+    cache.d_model = cfg_.d_model;
+    cache.cur_len = 0;
+    cache.k.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
+    cache.v.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
+    cache.x.resize(cfg_.d_model);
+    cache.xb.resize(cfg_.d_model);
+    cache.q.resize(cfg_.d_model);
+    cache.k_buf.resize(cfg_.d_model);
+    cache.v_buf.resize(cfg_.d_model);
+    cache.ctx.resize(cfg_.d_model);
+    cache.attn_out.resize(cfg_.d_model);
+    cache.gate.resize(cfg_.d_ff);
+    cache.up.resize(cfg_.d_ff);
+    cache.ffn_in.resize(cfg_.d_ff);
+    cache.ffn_out.resize(cfg_.d_model);
+    cache.scores.resize(cfg_.max_seq_len);
+}
+
+void LityxNeuralEngine::clone_kv_prefix(const KVCache& src, uint32_t prefix_len, KVCache& dst) const {
+    if (dst.max_len != src.max_len || dst.d_model != src.d_model || dst.k.size() != src.k.size()) {
+        init_kv_cache(dst);
+    }
+    const uint32_t copy_len = std::min(prefix_len, src.max_len);
+    const size_t copy_elems = static_cast<size_t>(copy_len) * src.d_model;
+    for (size_t l = 0; l < src.k.size(); ++l) {
+        if (copy_elems > 0) {
+            std::memcpy(dst.k[l].data(), src.k[l].data(), copy_elems * sizeof(float));
+            std::memcpy(dst.v[l].data(), src.v[l].data(), copy_elems * sizeof(float));
+        }
+    }
+    dst.cur_len = copy_len;
+}
+
 void LityxNeuralEngine::forward_step_kv(uint32_t token_id, uint32_t pos, KVCache& cache, std::vector<float>& logits_out) {
     const size_t D = cfg_.d_model;
     const size_t H = cfg_.n_heads;
@@ -4320,12 +4826,8 @@ void LityxNeuralEngine::forward_step_kv(uint32_t token_id, uint32_t pos, KVCache
 
     for (size_t l = 0; l < cfg_.n_layers; ++l) {
         const auto& lw = layers_[l];
-
-        // RMSNorm1
-        float sq = 0.0f;
-        for (size_t d = 0; d < D; ++d) sq += x[d] * x[d];
-        float inv1 = 1.0f / std::sqrt(sq / static_cast<float>(D) + cfg_.norm_eps);
-        for (size_t d = 0; d < D; ++d) xb[d] = x[d] * inv1 * lw.rms_att[d];
+        float inv1 = 1.0f;
+        rmsnorm_fwd_row(x.data(), lw.rms_att.data(), xb.data(), D, cfg_.norm_eps, inv1);
 
         matmul_nt(xb.data(), lw.wq.data(), q.data(), 1, D, D, false, false);
         matmul_nt(xb.data(), lw.wk.data(), k.data(), 1, D, D, false, false);
@@ -4350,40 +4852,44 @@ void LityxNeuralEngine::forward_step_kv(uint32_t token_id, uint32_t pos, KVCache
         std::memcpy(cache.k[l].data() + static_cast<size_t>(pos) * D, k.data(), D * sizeof(float));
         std::memcpy(cache.v[l].data() + static_cast<size_t>(pos) * D, v.data(), D * sizeof(float));
 
-        // Causal attention over 0..pos
-        std::fill(ctx.begin(), ctx.end(), 0.0f);
+        // AVX2+FMA Causal attention over 0..pos
+        std::memset(ctx.data(), 0, D * sizeof(float));
         for (size_t h = 0; h < H; ++h) {
             const float* qh = q.data() + h * HD;
+            const float* kh_base = cache.k[l].data() + h * HD;
+            const float* vh_base = cache.v[l].data() + h * HD;
             float max_s = -1e30f;
             for (uint32_t s = 0; s <= pos; ++s) {
-                const float* kh = cache.k[l].data() + static_cast<size_t>(s) * D + h * HD;
-                float dot = 0.0f;
-                for (size_t d = 0; d < HD; ++d) dot += qh[d] * kh[d];
-                scores[s] = dot * attn_scale;
-                if (scores[s] > max_s) max_s = scores[s];
+                float sc = vec_dot_ps(qh, kh_base + static_cast<size_t>(s) * D, HD) * attn_scale;
+                scores[s] = sc;
+                if (sc > max_s) max_s = sc;
             }
             float sum_e = 0.0f;
             for (uint32_t s = 0; s <= pos; ++s) {
-                scores[s] = std::exp(scores[s] - max_s);
-                sum_e += scores[s];
+                float e = std::exp(scores[s] - max_s);
+                scores[s] = e;
+                sum_e += e;
             }
             float inv_s = 1.0f / (sum_e + 1e-12f);
             float* out_h = ctx.data() + h * HD;
             for (uint32_t s = 0; s <= pos; ++s) {
                 float p = scores[s] * inv_s;
-                const float* vh = cache.v[l].data() + static_cast<size_t>(s) * D + h * HD;
-                for (size_t d = 0; d < HD; ++d) out_h[d] += p * vh[d];
+                vec_fmadd_scalar_ps(out_h, vh_base + static_cast<size_t>(s) * D, p, HD);
             }
         }
 
         matmul_nt(ctx.data(), lw.wo.data(), attn_out.data(), 1, D, D, false, false);
-        for (size_t d = 0; d < D; ++d) x[d] += attn_out[d];
+        size_t d = 0;
+#if defined(__AVX2__)
+        for (; d + 7 < D; d += 8) {
+            _mm256_storeu_ps(x.data() + d, _mm256_add_ps(_mm256_loadu_ps(x.data() + d), _mm256_loadu_ps(attn_out.data() + d)));
+        }
+#endif
+        for (; d < D; ++d) x[d] += attn_out[d];
 
         // RMSNorm2
-        float sq2 = 0.0f;
-        for (size_t d = 0; d < D; ++d) sq2 += x[d] * x[d];
-        float inv2 = 1.0f / std::sqrt(sq2 / static_cast<float>(D) + cfg_.norm_eps);
-        for (size_t d = 0; d < D; ++d) xb[d] = x[d] * inv2 * lw.rms_ffn[d];
+        float inv2 = 1.0f;
+        rmsnorm_fwd_row(x.data(), lw.rms_ffn.data(), xb.data(), D, cfg_.norm_eps, inv2);
 
         // SwiGLU FFN
         matmul_nt(xb.data(), lw.w_gate.data(), gate.data(), 1, F, D, false, false);
@@ -4394,18 +4900,243 @@ void LityxNeuralEngine::forward_step_kv(uint32_t token_id, uint32_t pos, KVCache
             ffn_in[i] = (g * sig) * up[i];
         }
         matmul_nt(ffn_in.data(), lw.w_down.data(), ffn_out.data(), 1, D, F, false, false);
-        for (size_t d = 0; d < D; ++d) x[d] += ffn_out[d];
+        d = 0;
+#if defined(__AVX2__)
+        for (; d + 7 < D; d += 8) {
+            _mm256_storeu_ps(x.data() + d, _mm256_add_ps(_mm256_loadu_ps(x.data() + d), _mm256_loadu_ps(ffn_out.data() + d)));
+        }
+#endif
+        for (; d < D; ++d) x[d] += ffn_out[d];
     }
 
     // Final RMSNorm & logits
-    float sqf = 0.0f;
-    for (size_t d = 0; d < D; ++d) sqf += x[d] * x[d];
-    float invf = 1.0f / std::sqrt(sqf / static_cast<float>(D) + cfg_.norm_eps);
-    for (size_t d = 0; d < D; ++d) xb[d] = x[d] * invf * rms_final_[d];
+    float invf = 1.0f;
+    rmsnorm_fwd_row(x.data(), rms_final_.data(), xb.data(), D, cfg_.norm_eps, invf);
 
     logits_out.resize(V);
     matmul_nt(xb.data(), tok_emb_.data(), logits_out.data(), 1, V, D, false, false);
     cache.cur_len = pos + 1;
+}
+
+uint32_t LityxNeuralEngine::sample_next_token_utf8(
+    std::vector<float>& logits,
+    const std::vector<uint32_t>& generated,
+    int pending_utf8_cont,
+    float temperature,
+    uint32_t top_k,
+    float top_p,
+    float min_p,
+    float repeat_penalty,
+    uint64_t& rng_state,
+    double* out_token_logp
+) const {
+    const size_t V = logits.size();
+    if (V == 0) return BpeTokenizer::TOK_EOS;
+
+    // 1. Suppress control tokens (and block EOS/USER mid-UTF-8 character so multi-byte Turkish chars finish cleanly)
+    logits[BpeTokenizer::TOK_PAD] = -1e9f;
+    logits[BpeTokenizer::TOK_BOS] = -1e9f;
+    logits[BpeTokenizer::TOK_BOT] = -1e9f;
+    logits[BpeTokenizer::TOK_SEP] = -1e9f;
+    if (pending_utf8_cont > 0) {
+        logits[BpeTokenizer::TOK_EOS] = -1e9f;
+        logits[BpeTokenizer::TOK_USER] = -1e9f;
+    }
+
+    // 2. Enforce UTF-8 FSM validity at every token boundary (guarantees valid Turkish ı, ö, ü, ğ, ş, ç, İ, Ö, Ü, Ş, Ğ, Ç)
+    int any_valid_count = 0;
+    for (size_t v = 0; v < V; ++v) {
+        uint32_t vid = static_cast<uint32_t>(v);
+        if (vid == BpeTokenizer::TOK_EOS || vid == BpeTokenizer::TOK_USER) {
+            if (pending_utf8_cont == 0) ++any_valid_count;
+            continue;
+        }
+        if (vid < BpeTokenizer::NUM_SPECIAL) continue;
+        int np = 0;
+        if (!tokenizer_.token_valid_with_pending(vid, pending_utf8_cont, np)) {
+            logits[v] = -1e9f;
+        } else {
+            ++any_valid_count;
+        }
+    }
+    if (any_valid_count == 0 && pending_utf8_cont > 0) {
+        // Fallback: allow valid UTF-8 continuation bytes in [0x80..0xBF]
+        for (uint32_t b = 0x80U; b <= 0xBFU; ++b) {
+            uint32_t vid = BpeTokenizer::BYTE_OFFSET + b;
+            if (vid < V) logits[vid] = std::max(logits[vid], -50.0f);
+        }
+    }
+
+    // 3. Unique-window repetition penalty — NEVER penalize raw non-ASCII bytes (>= 0x80) used in Turkish UTF-8 pairs!
+    if (repeat_penalty > 1.0f && !generated.empty()) {
+        const size_t win_start = generated.size() > 64 ? generated.size() - 64 : 0;
+        std::vector<uint32_t> uniq(generated.begin() + static_cast<std::ptrdiff_t>(win_start), generated.end());
+        std::sort(uniq.begin(), uniq.end());
+        uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+        for (uint32_t prev_id : uniq) {
+            if (prev_id < V && prev_id >= BpeTokenizer::NUM_SPECIAL && !tokenizer_.is_raw_nonascii_byte(prev_id)) {
+                if (logits[prev_id] > -1e8f) {
+                    if (logits[prev_id] > 0.0f) logits[prev_id] /= repeat_penalty;
+                    else logits[prev_id] *= repeat_penalty;
+                }
+            }
+        }
+    }
+
+    // 4. 3-gram no-repeat blocking to prevent degenerated loops while preserving valid multi-byte UTF-8 continuation
+    if (generated.size() >= 2 && pending_utf8_cont == 0) {
+        const uint32_t a = generated[generated.size() - 2];
+        const uint32_t b = generated[generated.size() - 1];
+        for (size_t i = 0; i + 2 < generated.size(); ++i) {
+            if (generated[i] == a && generated[i + 1] == b) {
+                uint32_t banned = generated[i + 2];
+                if (banned < V && banned >= BpeTokenizer::NUM_SPECIAL && !tokenizer_.is_raw_nonascii_byte(banned)) {
+                    logits[banned] = -1e9f;
+                }
+            }
+        }
+    }
+
+    // Compute calibrated log-Z over valid logits for confidence scoring
+    float max_raw = *std::max_element(logits.begin(), logits.end());
+    double log_z = static_cast<double>(max_raw);
+    if (out_token_logp != nullptr) {
+        double sum_exp_raw = 0.0;
+        for (float lv : logits) {
+            if (lv > -1e8f) sum_exp_raw += std::exp(static_cast<double>(lv - max_raw));
+        }
+        log_z = static_cast<double>(max_raw) + std::log(sum_exp_raw + 1e-12);
+    }
+
+    uint32_t next_id = BpeTokenizer::TOK_EOS;
+    if (temperature <= 0.01f) {
+        next_id = static_cast<uint32_t>(std::max_element(logits.begin(), logits.end()) - logits.begin());
+    } else {
+        std::vector<std::pair<float, uint32_t>> cand;
+        cand.reserve(V);
+        const float inv_t = 1.0f / temperature;
+        for (size_t v = 0; v < V; ++v) {
+            if (logits[v] > -1e8f) {
+                cand.emplace_back(logits[v] * inv_t, static_cast<uint32_t>(v));
+            }
+        }
+        if (cand.empty()) return BpeTokenizer::TOK_EOS;
+        size_t k = std::min<size_t>(top_k > 0 ? top_k : cand.size(), cand.size());
+        std::partial_sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(k), cand.end(),
+                          [](const auto& a, const auto& b) { return a.first > b.first; });
+        cand.resize(k);
+
+        float max_l = cand[0].first;
+        float sum_e = 0.0f;
+        for (auto& c : cand) {
+            c.first = std::exp(c.first - max_l);
+            sum_e += c.first;
+        }
+        for (auto& c : cand) c.first /= (sum_e + 1e-12f);
+
+        // Min-P truncation relative to peak candidate probability
+        const float p_max = cand[0].first;
+        const float min_thresh = p_max * std::max(0.0f, std::min(0.5f, min_p));
+
+        float cum = 0.0f;
+        size_t cut = 0;
+        for (size_t i = 0; i < cand.size(); ++i) {
+            if (i > 0 && cand[i].first < min_thresh) break;
+            cum += cand[i].first;
+            cut = i + 1;
+            if (cum >= top_p) break;
+        }
+        cand.resize(std::max<size_t>(1, cut));
+
+        float renorm = 0.0f;
+        for (const auto& c : cand) renorm += c.first;
+        double u01 = static_cast<double>(xorshift64(rng_state) >> 11) * (1.0 / 9007199254740992.0);
+        float r = static_cast<float>(u01) * renorm;
+        float acc = 0.0f;
+        next_id = cand.back().second;
+        for (const auto& c : cand) {
+            acc += c.first;
+            if (r <= acc) {
+                next_id = c.second;
+                break;
+            }
+        }
+    }
+
+    if (out_token_logp != nullptr) {
+        *out_token_logp = static_cast<double>(logits[next_id]) - log_z;
+    }
+    return next_id;
+}
+
+std::string LityxNeuralEngine::run_rollout_from_prefix(
+    const KVCache& prefix_cache,
+    const std::vector<float>& prefix_logits,
+    uint32_t prefix_pos,
+    KVCache& scratch_cache,
+    uint32_t max_new_tokens,
+    float temperature,
+    uint32_t top_k,
+    float top_p,
+    float repeat_penalty,
+    uint64_t seed_val,
+    double& out_avg_logp,
+    bool& out_clean_eos,
+    const std::function<void(const std::string&)>& piece_cb
+) {
+    clone_kv_prefix(prefix_cache, prefix_pos, scratch_cache);
+    std::vector<float> logits = prefix_logits;
+    uint32_t pos = prefix_pos;
+
+    std::vector<uint32_t> generated;
+    uint64_t rng_state = seed_val ? seed_val : 0x9E3779B97F4A7C15ULL;
+    std::string response;
+    std::string utf8_buf;
+    int pending_utf8 = 0;
+    double sum_logp = 0.0;
+    out_clean_eos = false;
+    const uint32_t limit = (pos < cfg_.max_seq_len) ? std::min<uint32_t>(max_new_tokens, cfg_.max_seq_len - pos) : 0U;
+
+    for (uint32_t step = 0; step < limit; ++step) {
+        double tok_lp = 0.0;
+        uint32_t next_id = sample_next_token_utf8(
+            logits, generated, pending_utf8,
+            temperature, top_k, top_p, 0.05f, repeat_penalty,
+            rng_state, &tok_lp);
+
+        if (next_id == BpeTokenizer::TOK_EOS || next_id == BpeTokenizer::TOK_USER) {
+            out_clean_eos = true;
+            break;
+        }
+        int next_pending = 0;
+        if (!tokenizer_.token_valid_with_pending(next_id, pending_utf8, next_pending)) {
+            next_pending = 0;
+        }
+        pending_utf8 = next_pending;
+
+        sum_logp += tok_lp;
+        generated.push_back(next_id);
+
+        std::string piece = tokenizer_.decode_token(next_id);
+        response += piece;
+        if (piece_cb && !piece.empty()) {
+            utf8_buf += piece;
+            if (pending_utf8 == 0) {
+                std::string clean_piece = sanitize_utf8(utf8_buf);
+                if (!clean_piece.empty()) piece_cb(clean_piece);
+                utf8_buf.clear();
+            }
+        }
+        if (pos >= cfg_.max_seq_len) break;
+        forward_step_kv(next_id, pos++, scratch_cache, logits);
+    }
+
+    if (piece_cb && !utf8_buf.empty()) {
+        std::string clean_tail = sanitize_utf8(utf8_buf);
+        if (!clean_tail.empty()) piece_cb(clean_tail);
+    }
+    out_avg_logp = generated.empty() ? -10.0 : (sum_logp / static_cast<double>(generated.size()));
+    return trim_str(sanitize_utf8(response));
 }
 
 std::string LityxNeuralEngine::generate(
@@ -4419,144 +5150,28 @@ std::string LityxNeuralEngine::generate(
 ) {
     if (!weights_initialized_) return {};
 
-    auto prompt_ids = tokenizer_.encode_chat_prompt(prompt);
+    auto prompt_ids = tokenizer_.encode_chat_prompt(prompt, system_prompt_);
     if (prompt_ids.size() >= cfg_.max_seq_len) {
         prompt_ids.resize(cfg_.max_seq_len - 1);
     }
 
     KVCache cache;
-    cache.max_len = cfg_.max_seq_len;
-    cache.d_model = cfg_.d_model;
-    cache.k.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-    cache.v.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-    cache.x.resize(cfg_.d_model);
-    cache.xb.resize(cfg_.d_model);
-    cache.q.resize(cfg_.d_model);
-    cache.k_buf.resize(cfg_.d_model);
-    cache.v_buf.resize(cfg_.d_model);
-    cache.ctx.resize(cfg_.d_model);
-    cache.attn_out.resize(cfg_.d_model);
-    cache.gate.resize(cfg_.d_ff);
-    cache.up.resize(cfg_.d_ff);
-    cache.ffn_in.resize(cfg_.d_ff);
-    cache.ffn_out.resize(cfg_.d_model);
-    cache.scores.resize(cfg_.max_seq_len);
-
+    init_kv_cache(cache);
     std::vector<float> logits;
     uint32_t pos = 0;
     for (uint32_t tid : prompt_ids) {
         forward_step_kv(tid, pos++, cache, logits);
     }
 
-    std::vector<uint32_t> generated;
-    std::mt19937_64 rng(static_cast<uint64_t>(
-        std::chrono::high_resolution_clock::now().time_since_epoch().count()));
-
-    std::string response;
-    std::string utf8_buf;
-    const uint32_t limit = std::min<uint32_t>(max_new_tokens, cfg_.max_seq_len - pos);
-
-    for (uint32_t step = 0; step < limit; ++step) {
-        // Suppress special control tokens other than EOS
-        logits[BpeTokenizer::TOK_PAD] = -1e9f;
-        logits[BpeTokenizer::TOK_BOS] = -1e9f;
-        logits[BpeTokenizer::TOK_USER] = -1e9f;
-        logits[BpeTokenizer::TOK_BOT] = -1e9f;
-        logits[BpeTokenizer::TOK_SEP] = -1e9f;
-
-        // Repetition penalty on generated tokens
-        if (repeat_penalty > 1.0f) {
-            for (uint32_t prev_id : generated) {
-                if (prev_id < logits.size()) {
-                    if (logits[prev_id] > 0.0f) logits[prev_id] /= repeat_penalty;
-                    else logits[prev_id] *= repeat_penalty;
-                }
-            }
-        }
-
-        uint32_t next_id = BpeTokenizer::TOK_EOS;
-        if (temperature <= 0.01f) {
-            next_id = static_cast<uint32_t>(
-                std::max_element(logits.begin(), logits.end()) - logits.begin());
-        } else {
-            // Top-K + Top-P Nucleus Sampling
-            std::vector<std::pair<float, uint32_t>> cand(logits.size());
-            for (size_t v = 0; v < logits.size(); ++v) {
-                cand[v] = {logits[v] / temperature, static_cast<uint32_t>(v)};
-            }
-            size_t k = std::min<size_t>(top_k > 0 ? top_k : cand.size(), cand.size());
-            std::partial_sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(k), cand.end(),
-                              [](const auto& a, const auto& b) { return a.first > b.first; });
-            cand.resize(k);
-
-            float max_l = cand[0].first;
-            float sum_e = 0.0f;
-            for (auto& c : cand) {
-                c.first = std::exp(c.first - max_l);
-                sum_e += c.first;
-            }
-            for (auto& c : cand) c.first /= (sum_e + 1e-12f);
-
-            // Top-P cutoff
-            float cum = 0.0f;
-            size_t cut = 0;
-            for (size_t i = 0; i < cand.size(); ++i) {
-                cum += cand[i].first;
-                cut = i + 1;
-                if (cum >= top_p) break;
-            }
-            cand.resize(cut);
-            float renorm = 0.0f;
-            for (const auto& c : cand) renorm += c.first;
-            std::uniform_real_distribution<float> u(0.0f, renorm);
-            float r = u(rng);
-            float acc = 0.0f;
-            next_id = cand.back().second;
-            for (const auto& c : cand) {
-                acc += c.first;
-                if (r <= acc) {
-                    next_id = c.second;
-                    break;
-                }
-            }
-        }
-
-        if (next_id == BpeTokenizer::TOK_EOS || next_id == BpeTokenizer::TOK_USER) {
-            break;
-        }
-        generated.push_back(next_id);
-        std::string piece = tokenizer_.decode_token(next_id);
-        response += piece;
-        if (on_piece && !piece.empty()) {
-            utf8_buf += piece;
-            // Flush complete UTF-8 sequences cleanly
-            size_t safe_len = utf8_buf.size();
-            while (safe_len > 0 && (static_cast<unsigned char>(utf8_buf[safe_len - 1]) & 0xC0U) == 0x80U) {
-                --safe_len;
-            }
-            if (safe_len > 0) {
-                unsigned char lead = static_cast<unsigned char>(utf8_buf[safe_len - 1]);
-                size_t expected = (lead < 0x80) ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
-                if (utf8_buf.size() - (safe_len - 1) < expected) {
-                    --safe_len;
-                } else {
-                    safe_len = utf8_buf.size();
-                }
-            }
-            if (safe_len > 0) {
-                on_piece(utf8_buf.substr(0, safe_len));
-                utf8_buf.erase(0, safe_len);
-            }
-        }
-
-        if (pos >= cfg_.max_seq_len) break;
-        forward_step_kv(next_id, pos++, cache, logits);
-    }
-
-    if (on_piece && !utf8_buf.empty()) {
-        on_piece(utf8_buf);
-    }
-    return trim_str(response);
+    KVCache scratch;
+    double dummy_lp = 0.0;
+    bool dummy_eos = false;
+    uint64_t seed = static_cast<uint64_t>(
+        std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    return run_rollout_from_prefix(
+        cache, logits, pos, scratch,
+        max_new_tokens, temperature, top_k, top_p, repeat_penalty,
+        seed, dummy_lp, dummy_eos, on_piece);
 }
 
 std::string LityxNeuralEngine::generate_planned(
@@ -4625,145 +5240,22 @@ std::string LityxNeuralEngine::generate_planned(
     }
     if (perspectives.empty()) perspectives.push_back(prompt);
 
-    // Real compute budget scales strictly with model size and actual hardware speed (zero artificial sleep!)
     const uint64_t params = compute_param_count();
     std::vector<float> rollout_temps;
     if (params < 2000000ULL) {
         rollout_temps = {0.02f, 0.10f, 0.18f, std::max(0.22f, temperature), 0.30f, 0.38f, 0.46f, 0.55f};
     } else if (params < 12000000ULL) {
-        rollout_temps = {0.02f, std::max(0.15f, temperature), 0.32f};
+        rollout_temps = {0.02f, 0.14f, std::max(0.22f, temperature), 0.34f};
     } else {
-        rollout_temps = {std::max(0.02f, temperature * 0.8f)};
+        rollout_temps = {0.02f, std::max(0.16f, temperature * 0.8f)};
     }
 
     struct ThoughtPlan {
-        std::string prompt_view;
+        size_t persp_idx = 0;
         float temp = 0.02f;
         uint64_t rng_seed = 1;
         std::string text;
         double score = -1e9;
-    };
-
-    auto run_seeded_rollout = [&](const std::string& p_in, float t_val, uint64_t seed_val,
-                                  double& out_avg_logp, bool& out_clean_eos,
-                                  const std::function<void(const std::string&)>& piece_cb) -> std::string {
-        auto prompt_ids = tokenizer_.encode_chat_prompt(p_in);
-        if (prompt_ids.size() >= cfg_.max_seq_len) prompt_ids.resize(cfg_.max_seq_len - 1);
-
-        KVCache cache;
-        cache.max_len = cfg_.max_seq_len;
-        cache.d_model = cfg_.d_model;
-        cache.k.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-        cache.v.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-        cache.x.resize(cfg_.d_model); cache.xb.resize(cfg_.d_model);
-        cache.q.resize(cfg_.d_model); cache.k_buf.resize(cfg_.d_model); cache.v_buf.resize(cfg_.d_model);
-        cache.ctx.resize(cfg_.d_model); cache.attn_out.resize(cfg_.d_model);
-        cache.gate.resize(cfg_.d_ff); cache.up.resize(cfg_.d_ff);
-        cache.ffn_in.resize(cfg_.d_ff); cache.ffn_out.resize(cfg_.d_model);
-        cache.scores.resize(cfg_.max_seq_len);
-
-        std::vector<float> logits;
-        uint32_t pos = 0;
-        for (uint32_t tid : prompt_ids) {
-            forward_step_kv(tid, pos++, cache, logits);
-        }
-
-        std::vector<uint32_t> generated;
-        std::mt19937_64 rng(seed_val);
-        std::string response;
-        std::string utf8_buf;
-        double sum_logp = 0.0;
-        out_clean_eos = false;
-        const uint32_t limit = std::min<uint32_t>(max_new_tokens, cfg_.max_seq_len - pos);
-
-        for (uint32_t step = 0; step < limit; ++step) {
-            logits[BpeTokenizer::TOK_PAD] = -1e9f;
-            logits[BpeTokenizer::TOK_BOS] = -1e9f;
-            logits[BpeTokenizer::TOK_USER] = -1e9f;
-            logits[BpeTokenizer::TOK_BOT] = -1e9f;
-            logits[BpeTokenizer::TOK_SEP] = -1e9f;
-
-            if (repeat_penalty > 1.0f) {
-                for (uint32_t prev_id : generated) {
-                    if (prev_id < logits.size()) {
-                        if (logits[prev_id] > 0.0f) logits[prev_id] /= repeat_penalty;
-                        else logits[prev_id] *= repeat_penalty;
-                    }
-                }
-            }
-
-            // Compute calibrated log-prob of chosen token for real confidence scoring
-            float max_raw = *std::max_element(logits.begin(), logits.end());
-            double sum_exp_raw = 0.0;
-            for (float lv : logits) sum_exp_raw += std::exp(static_cast<double>(lv - max_raw));
-            double log_z = static_cast<double>(max_raw) + std::log(sum_exp_raw + 1e-12);
-
-            uint32_t next_id = BpeTokenizer::TOK_EOS;
-            if (t_val <= 0.01f) {
-                next_id = static_cast<uint32_t>(
-                    std::max_element(logits.begin(), logits.end()) - logits.begin());
-            } else {
-                std::vector<std::pair<float, uint32_t>> cand(logits.size());
-                for (size_t v = 0; v < logits.size(); ++v) {
-                    cand[v] = {logits[v] / t_val, static_cast<uint32_t>(v)};
-                }
-                size_t k = std::min<size_t>(top_k > 0 ? top_k : cand.size(), cand.size());
-                std::partial_sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(k), cand.end(),
-                                  [](const auto& a, const auto& b) { return a.first > b.first; });
-                cand.resize(k);
-                float max_l = cand[0].first;
-                float sum_e = 0.0f;
-                for (auto& c : cand) { c.first = std::exp(c.first - max_l); sum_e += c.first; }
-                for (auto& c : cand) c.first /= (sum_e + 1e-12f);
-                float cum = 0.0f; size_t cut = 0;
-                for (size_t i = 0; i < cand.size(); ++i) {
-                    cum += cand[i].first; cut = i + 1;
-                    if (cum >= top_p) break;
-                }
-                cand.resize(cut);
-                float renorm = 0.0f;
-                for (const auto& c : cand) renorm += c.first;
-                std::uniform_real_distribution<float> u(0.0f, renorm);
-                float r = u(rng), acc = 0.0f;
-                next_id = cand.back().second;
-                for (const auto& c : cand) {
-                    acc += c.first;
-                    if (r <= acc) { next_id = c.second; break; }
-                }
-            }
-
-            if (next_id == BpeTokenizer::TOK_EOS || next_id == BpeTokenizer::TOK_USER) {
-                out_clean_eos = true;
-                break;
-            }
-            sum_logp += static_cast<double>(logits[next_id]) - log_z;
-            generated.push_back(next_id);
-
-            std::string piece = tokenizer_.decode_token(next_id);
-            response += piece;
-            if (piece_cb && !piece.empty()) {
-                utf8_buf += piece;
-                size_t safe_len = utf8_buf.size();
-                while (safe_len > 0 && (static_cast<unsigned char>(utf8_buf[safe_len - 1]) & 0xC0U) == 0x80U) {
-                    --safe_len;
-                }
-                if (safe_len > 0) {
-                    unsigned char lead = static_cast<unsigned char>(utf8_buf[safe_len - 1]);
-                    size_t expected = (lead < 0x80) ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
-                    if (utf8_buf.size() - (safe_len - 1) < expected) --safe_len;
-                    else safe_len = utf8_buf.size();
-                }
-                if (safe_len > 0) {
-                    piece_cb(utf8_buf.substr(0, safe_len));
-                    utf8_buf.erase(0, safe_len);
-                }
-            }
-            if (pos >= cfg_.max_seq_len) break;
-            forward_step_kv(next_id, pos++, cache, logits);
-        }
-        if (piece_cb && !utf8_buf.empty()) piece_cb(utf8_buf);
-        out_avg_logp = generated.empty() ? -10.0 : (sum_logp / static_cast<double>(generated.size()));
-        return trim_str(response);
     };
 
     if (on_think) on_think("Baglam ve istem analiz ediliyor...");
@@ -4773,24 +5265,39 @@ std::string LityxNeuralEngine::generate_planned(
 
     std::vector<ThoughtPlan> plans;
     plans.reserve(perspectives.size() * rollout_temps.size());
+    std::vector<KVCache> prefix_caches(perspectives.size());
+    std::vector<std::vector<float>> prefix_logits(perspectives.size());
+    std::vector<uint32_t> prefix_positions(perspectives.size(), 0);
+    KVCache rollout_scratch;
+    init_kv_cache(rollout_scratch);
     SeqWorkspace ver_ws;
 
     for (size_t pi = 0; pi < perspectives.size(); ++pi) {
         if (on_think && pi == 1) on_think("Coklu sinir agi dusunce dallari olusturuluyor...");
+        auto prompt_ids = tokenizer_.encode_chat_prompt(perspectives[pi], system_prompt_);
+        if (prompt_ids.size() >= cfg_.max_seq_len) prompt_ids.resize(cfg_.max_seq_len - 1);
+        init_kv_cache(prefix_caches[pi]);
+        uint32_t ppos = 0;
+        for (uint32_t tid : prompt_ids) {
+            forward_step_kv(tid, ppos++, prefix_caches[pi], prefix_logits[pi]);
+        }
+        prefix_positions[pi] = ppos;
+
         for (size_t ti = 0; ti < rollout_temps.size(); ++ti) {
             uint64_t seed_v = base_seed ^ (static_cast<uint64_t>(pi + 1) * 1315423911ULL) ^
                               (static_cast<uint64_t>(ti + 1) * 2654435761ULL);
             double avg_lp = -10.0;
             bool clean_eos = false;
-            std::string cand_text = run_seeded_rollout(perspectives[pi], rollout_temps[ti], seed_v, avg_lp, clean_eos, nullptr);
+            std::string cand_text = run_rollout_from_prefix(
+                prefix_caches[pi], prefix_logits[pi], prefix_positions[pi], rollout_scratch,
+                max_new_tokens, rollout_temps[ti], top_k, top_p, repeat_penalty,
+                seed_v, avg_lp, clean_eos, nullptr);
             if (cand_text.empty()) continue;
 
-            // Real neural cross-verification: measure teacher-forced log-likelihood under the .lai model
             size_t plen = 0;
-            auto ver_toks = tokenizer_.encode_chat_sample(perspectives[pi], cand_text, plen);
+            auto ver_toks = tokenizer_.encode_chat_sample(perspectives[pi], cand_text, plen, nullptr, system_prompt_);
             double ver_nll = (ver_toks.size() >= 3) ? eval_loss_seq(ver_toks, plen, ver_ws, 0.0f, false) : 5.0;
 
-            // Check topic alignment between prompt content words and candidate response
             auto resp_words = extract_words(cand_text);
             int topic_hits = 0;
             for (const auto& pw : prompt_words) {
@@ -4803,7 +5310,6 @@ std::string LityxNeuralEngine::generate_planned(
                 }
             }
 
-            // Penalize repeated adjacent tokens or broken outputs
             int rep_count = 0;
             for (size_t wi = 1; wi < resp_words.size(); ++wi) {
                 if (resp_words[wi] == resp_words[wi - 1]) ++rep_count;
@@ -4813,14 +5319,14 @@ std::string LityxNeuralEngine::generate_planned(
             double score = (avg_lp * 1.15) - (ver_nll * 0.45) + (clean_eos ? 0.55 : -0.45) +
                            (topic_hits * 0.40) + len_bonus - (rep_count * 0.65) - (pi == 0 ? 0.0 : 0.04 * pi);
 
-            plans.push_back({perspectives[pi], rollout_temps[ti], seed_v, std::move(cand_text), score});
+            plans.push_back({pi, rollout_temps[ti], seed_v, std::move(cand_text), score});
         }
     }
 
     if (on_think) on_think("En tutarli yanit plani seciliyor...");
     ThoughtPlan best;
-    best.prompt_view = prompt;
-    best.temp = temperature;
+    best.persp_idx = 0;
+    best.temp = rollout_temps.front();
     best.rng_seed = base_seed;
     if (!plans.empty()) {
         best = *std::max_element(plans.begin(), plans.end(), [](const ThoughtPlan& a, const ThoughtPlan& b) {
@@ -4832,7 +5338,10 @@ std::string LityxNeuralEngine::generate_planned(
 
     double dummy_lp = 0.0;
     bool dummy_eos = false;
-    return run_seeded_rollout(best.prompt_view, best.temp, best.rng_seed, dummy_lp, dummy_eos, on_piece);
+    return run_rollout_from_prefix(
+        prefix_caches[best.persp_idx], prefix_logits[best.persp_idx], prefix_positions[best.persp_idx],
+        rollout_scratch, max_new_tokens, best.temp, top_k, top_p, repeat_penalty,
+        best.rng_seed, dummy_lp, dummy_eos, on_piece);
 }
 
 std::string LityxNeuralEngine::generate_chat_planned(
@@ -4900,15 +5409,15 @@ std::string LityxNeuralEngine::generate_chat_planned(
         cand_prompts.push_back({std::move(ids), is_mt});
     };
 
-    add_prompt_ids(tokenizer_.encode_conversation_prompt(history, ctx_budget), true);
+    add_prompt_ids(tokenizer_.encode_conversation_prompt(history, ctx_budget, system_prompt_), true);
     if (history.size() > 3) {
         std::vector<ChatTurn> recent(history.end() - 3, history.end());
-        add_prompt_ids(tokenizer_.encode_conversation_prompt(recent, ctx_budget), true);
+        add_prompt_ids(tokenizer_.encode_conversation_prompt(recent, ctx_budget, system_prompt_), true);
     }
-    add_prompt_ids(tokenizer_.encode_chat_prompt(last_user), false);
+    add_prompt_ids(tokenizer_.encode_chat_prompt(last_user, system_prompt_), false);
     std::string folded_user = strip_p(fold_turkish_ascii(last_user));
     if (!folded_user.empty() && folded_user != last_user) {
-        add_prompt_ids(tokenizer_.encode_chat_prompt(folded_user), false);
+        add_prompt_ids(tokenizer_.encode_chat_prompt(folded_user, system_prompt_), false);
     }
 
     const uint64_t params = compute_param_count();
@@ -4918,122 +5427,8 @@ std::string LityxNeuralEngine::generate_chat_planned(
     } else if (params < 12000000ULL) {
         rollout_temps = {0.02f, std::max(0.15f, temperature), 0.30f};
     } else {
-        rollout_temps = {std::max(0.02f, temperature * 0.8f)};
+        rollout_temps = {0.02f, std::max(0.16f, temperature * 0.8f)};
     }
-
-    auto run_seeded_rollout_ids = [&](const std::vector<uint32_t>& prompt_ids_in, float t_val, uint64_t seed_val,
-                                      double& out_avg_logp, bool& out_clean_eos,
-                                      const std::function<void(const std::string&)>& piece_cb) -> std::string {
-        std::vector<uint32_t> prompt_ids = prompt_ids_in;
-        if (prompt_ids.size() >= cfg_.max_seq_len) prompt_ids.resize(cfg_.max_seq_len - 1);
-
-        KVCache cache;
-        cache.max_len = cfg_.max_seq_len;
-        cache.d_model = cfg_.d_model;
-        cache.k.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-        cache.v.assign(cfg_.n_layers, std::vector<float>(static_cast<size_t>(cfg_.max_seq_len) * cfg_.d_model, 0.0f));
-        cache.x.resize(cfg_.d_model); cache.xb.resize(cfg_.d_model);
-        cache.q.resize(cfg_.d_model); cache.k_buf.resize(cfg_.d_model); cache.v_buf.resize(cfg_.d_model);
-        cache.ctx.resize(cfg_.d_model); cache.attn_out.resize(cfg_.d_model);
-        cache.gate.resize(cfg_.d_ff); cache.up.resize(cfg_.d_ff);
-        cache.ffn_in.resize(cfg_.d_ff); cache.ffn_out.resize(cfg_.d_model);
-        cache.scores.resize(cfg_.max_seq_len);
-
-        std::vector<float> logits;
-        uint32_t pos = 0;
-        for (uint32_t tid : prompt_ids) forward_step_kv(tid, pos++, cache, logits);
-
-        std::vector<uint32_t> generated;
-        std::mt19937_64 rng(seed_val);
-        std::string response;
-        std::string utf8_buf;
-        double sum_logp = 0.0;
-        out_clean_eos = false;
-        const uint32_t limit = std::min<uint32_t>(max_new_tokens, cfg_.max_seq_len - pos);
-
-        for (uint32_t step = 0; step < limit; ++step) {
-            logits[BpeTokenizer::TOK_PAD] = -1e9f;
-            logits[BpeTokenizer::TOK_BOS] = -1e9f;
-            logits[BpeTokenizer::TOK_USER] = -1e9f;
-            logits[BpeTokenizer::TOK_BOT] = -1e9f;
-            logits[BpeTokenizer::TOK_SEP] = -1e9f;
-
-            if (repeat_penalty > 1.0f) {
-                for (uint32_t prev_id : generated) {
-                    if (prev_id < logits.size()) {
-                        if (logits[prev_id] > 0.0f) logits[prev_id] /= repeat_penalty;
-                        else logits[prev_id] *= repeat_penalty;
-                    }
-                }
-            }
-
-            float max_raw = *std::max_element(logits.begin(), logits.end());
-            double sum_exp_raw = 0.0;
-            for (float lv : logits) sum_exp_raw += std::exp(static_cast<double>(lv - max_raw));
-            double log_z = static_cast<double>(max_raw) + std::log(sum_exp_raw + 1e-12);
-
-            uint32_t next_id = BpeTokenizer::TOK_EOS;
-            if (t_val <= 0.01f) {
-                next_id = static_cast<uint32_t>(std::max_element(logits.begin(), logits.end()) - logits.begin());
-            } else {
-                std::vector<std::pair<float, uint32_t>> cand(logits.size());
-                for (size_t v = 0; v < logits.size(); ++v) cand[v] = {logits[v] / t_val, static_cast<uint32_t>(v)};
-                size_t k = std::min<size_t>(top_k > 0 ? top_k : cand.size(), cand.size());
-                std::partial_sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(k), cand.end(),
-                                  [](const auto& a, const auto& b) { return a.first > b.first; });
-                cand.resize(k);
-                float max_l = cand[0].first;
-                float sum_e = 0.0f;
-                for (auto& c : cand) { c.first = std::exp(c.first - max_l); sum_e += c.first; }
-                for (auto& c : cand) c.first /= (sum_e + 1e-12f);
-                float cum = 0.0f; size_t cut = 0;
-                for (size_t i = 0; i < cand.size(); ++i) {
-                    cum += cand[i].first; cut = i + 1;
-                    if (cum >= top_p) break;
-                }
-                cand.resize(cut);
-                float renorm = 0.0f;
-                for (const auto& c : cand) renorm += c.first;
-                std::uniform_real_distribution<float> u(0.0f, renorm);
-                float r = u(rng), acc = 0.0f;
-                next_id = cand.back().second;
-                for (const auto& c : cand) {
-                    acc += c.first;
-                    if (r <= acc) { next_id = c.second; break; }
-                }
-            }
-
-            if (next_id == BpeTokenizer::TOK_EOS || next_id == BpeTokenizer::TOK_USER) {
-                out_clean_eos = true;
-                break;
-            }
-            sum_logp += static_cast<double>(logits[next_id]) - log_z;
-            generated.push_back(next_id);
-
-            std::string piece = tokenizer_.decode_token(next_id);
-            response += piece;
-            if (piece_cb && !piece.empty()) {
-                utf8_buf += piece;
-                size_t safe_len = utf8_buf.size();
-                while (safe_len > 0 && (static_cast<unsigned char>(utf8_buf[safe_len - 1]) & 0xC0U) == 0x80U) --safe_len;
-                if (safe_len > 0) {
-                    unsigned char lead = static_cast<unsigned char>(utf8_buf[safe_len - 1]);
-                    size_t expected = (lead < 0x80) ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
-                    if (utf8_buf.size() - (safe_len - 1) < expected) --safe_len;
-                    else safe_len = utf8_buf.size();
-                }
-                if (safe_len > 0) {
-                    piece_cb(utf8_buf.substr(0, safe_len));
-                    utf8_buf.erase(0, safe_len);
-                }
-            }
-            if (pos >= cfg_.max_seq_len) break;
-            forward_step_kv(next_id, pos++, cache, logits);
-        }
-        if (piece_cb && !utf8_buf.empty()) piece_cb(utf8_buf);
-        out_avg_logp = generated.empty() ? -10.0 : (sum_logp / static_cast<double>(generated.size()));
-        return trim_str(response);
-    };
 
     if (on_think) on_think("Sohbet gecmisi ve mevcut istem analiz ediliyor...");
     const uint64_t base_seed = static_cast<uint64_t>(
@@ -5054,20 +5449,37 @@ std::string LityxNeuralEngine::generate_chat_planned(
 
     std::vector<ChatThoughtPlan> plans;
     plans.reserve(cand_prompts.size() * rollout_temps.size());
+    std::vector<KVCache> prefix_caches(cand_prompts.size());
+    std::vector<std::vector<float>> prefix_logits(cand_prompts.size());
+    std::vector<uint32_t> prefix_positions(cand_prompts.size(), 0);
+    KVCache rollout_scratch;
+    init_kv_cache(rollout_scratch);
     SeqWorkspace ver_ws;
 
     for (size_t pi = 0; pi < cand_prompts.size(); ++pi) {
         if (on_think && pi == 1) on_think("Coklu sohbet baglami ve dusunce dallari karsilastiriliyor...");
+        std::vector<uint32_t> p_ids = cand_prompts[pi].prompt_ids;
+        if (p_ids.size() >= cfg_.max_seq_len) p_ids.resize(cfg_.max_seq_len - 1);
+        init_kv_cache(prefix_caches[pi]);
+        uint32_t ppos = 0;
+        for (uint32_t tid : p_ids) {
+            forward_step_kv(tid, ppos++, prefix_caches[pi], prefix_logits[pi]);
+        }
+        prefix_positions[pi] = ppos;
+
         for (size_t ti = 0; ti < rollout_temps.size(); ++ti) {
             uint64_t seed_v = base_seed ^ (static_cast<uint64_t>(pi + 1) * 1315423911ULL) ^
                               (static_cast<uint64_t>(ti + 1) * 2654435761ULL);
             double avg_lp = -10.0;
             bool clean_eos = false;
-            std::string cand_text = run_seeded_rollout_ids(cand_prompts[pi].prompt_ids, rollout_temps[ti], seed_v, avg_lp, clean_eos, nullptr);
+            std::string cand_text = run_rollout_from_prefix(
+                prefix_caches[pi], prefix_logits[pi], prefix_positions[pi], rollout_scratch,
+                max_new_tokens, rollout_temps[ti], top_k, top_p, repeat_penalty,
+                seed_v, avg_lp, clean_eos, nullptr);
             if (cand_text.empty()) continue;
 
             auto r_toks = tokenizer_.encode(cand_text);
-            std::vector<uint32_t> ver_seq = cand_prompts[pi].prompt_ids;
+            std::vector<uint32_t> ver_seq = p_ids;
             size_t plen = ver_seq.size();
             ver_seq.insert(ver_seq.end(), r_toks.begin(), r_toks.end());
             ver_seq.push_back(BpeTokenizer::TOK_EOS);
@@ -5120,7 +5532,10 @@ std::string LityxNeuralEngine::generate_chat_planned(
     if (on_stream_start) on_stream_start();
     double dummy_lp = 0.0;
     bool dummy_eos = false;
-    return run_seeded_rollout_ids(cand_prompts[best.persp_idx].prompt_ids, best.temp, best.rng_seed, dummy_lp, dummy_eos, on_piece);
+    return run_rollout_from_prefix(
+        prefix_caches[best.persp_idx], prefix_logits[best.persp_idx], prefix_positions[best.persp_idx],
+        rollout_scratch, max_new_tokens, best.temp, top_k, top_p, repeat_penalty,
+        best.rng_seed, dummy_lp, dummy_eos, on_piece);
 }
 
 std::string LityxNeuralEngine::describe() const {
@@ -5182,7 +5597,7 @@ int run_interactive_chat(const std::string& lai_path) {
     std::string line;
     while (true) {
         std::cout << "\nYou> " << std::flush;
-        if (!std::getline(std::cin, line)) {
+        if (!read_utf8_console_line(line)) {
             if (std::cin.eof()) {
                 std::cout << "\n";
                 break;
@@ -5535,6 +5950,98 @@ void lityx_rt_ai_destroy(uint64_t id) {
 
 int32_t lityx_rt_ai_runai_repl(const uint8_t* lai_ptr, size_t lai_len) {
     return lityx::ai::run_interactive_chat(lityx::ai::c_bytes_to_str(lai_ptr, lai_len));
+}
+
+bool lityx_rt_ai_enable_pack(uint64_t id, const uint8_t* pack_ptr, size_t pack_len, bool deep) {
+    std::string pack = lityx::ai::c_bytes_to_str(pack_ptr, pack_len);
+    std::lock_guard<std::mutex> lock(lityx::ai::g_ai_registry_mu);
+    auto it = lityx::ai::g_ai_models.find(id);
+    if (it == lityx::ai::g_ai_models.end()) return false;
+    return it->second->enable_knowledge_pack(pack, deep);
+}
+
+namespace {
+std::unique_ptr<lityx::ai::LityxNeuralEngine> g_default_trainer;
+std::mutex g_default_trainer_mu;
+
+lityx::ai::LityxNeuralEngine& get_default_trainer_locked() {
+    if (!g_default_trainer) {
+        g_default_trainer = std::make_unique<lityx::ai::LityxNeuralEngine>("lityx-trainer", "auto");
+    }
+    return *g_default_trainer;
+}
+} // namespace
+
+void lityx_rt_ai_trainer_reset() {
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    g_default_trainer = std::make_unique<lityx::ai::LityxNeuralEngine>("lityx-trainer", "auto");
+}
+
+bool lityx_rt_ai_trainer_enable(const uint8_t* pack_ptr, size_t pack_len, bool deep) {
+    std::string pack = lityx::ai::c_bytes_to_str(pack_ptr, pack_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    return get_default_trainer_locked().enable_knowledge_pack(pack, deep);
+}
+
+void lityx_rt_ai_trainer_set_name(const uint8_t* name_ptr, size_t name_len) {
+    std::string n = lityx::ai::c_bytes_to_str(name_ptr, name_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    // Recreate preserving packs/options if needed, or recreate if fresh
+    auto prev_packs = get_default_trainer_locked().enabled_packs();
+    auto prev_prec = get_default_trainer_locked().precision();
+    auto prev_sys = get_default_trainer_locked().system_prompt();
+    auto prev_preset = get_default_trainer_locked().preset();
+    g_default_trainer = std::make_unique<lityx::ai::LityxNeuralEngine>(n, prev_preset);
+    g_default_trainer->set_precision(prev_prec);
+    if (!prev_sys.empty()) g_default_trainer->set_system_prompt(prev_sys);
+    for (const auto& p : prev_packs) g_default_trainer->enable_knowledge_pack(p.name, p.deep);
+}
+
+void lityx_rt_ai_trainer_set_preset(const uint8_t* preset_ptr, size_t preset_len) {
+    std::string pr = lityx::ai::c_bytes_to_str(preset_ptr, preset_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    get_default_trainer_locked().set_preset(pr);
+}
+
+void lityx_rt_ai_trainer_set_epochs(int64_t epochs) {
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    get_default_trainer_locked().set_epochs(epochs);
+}
+
+void lityx_rt_ai_trainer_set_precision(const uint8_t* prec_ptr, size_t prec_len) {
+    std::string p = lityx::ai::to_lower_ascii(lityx::ai::c_bytes_to_str(prec_ptr, prec_len));
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    get_default_trainer_locked().set_precision(
+        p == "f16" ? lityx::ai::ModelPrecision::F16 : lityx::ai::ModelPrecision::F32);
+}
+
+void lityx_rt_ai_trainer_set_system(const uint8_t* sys_ptr, size_t sys_len) {
+    std::string s = lityx::ai::c_bytes_to_str(sys_ptr, sys_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    get_default_trainer_locked().set_system_prompt(s);
+}
+
+bool lityx_rt_ai_trainer_train(
+    const uint8_t* dataset_ptr,
+    size_t dataset_len,
+    const uint8_t* out_lai_ptr,
+    size_t out_lai_len
+) {
+    std::string ds = lityx::ai::c_bytes_to_str(dataset_ptr, dataset_len);
+    std::string out = lityx::ai::c_bytes_to_str(out_lai_ptr, out_lai_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    return get_default_trainer_locked().train_on_dataset(ds, out);
+}
+
+LityxStrSlice lityx_rt_ai_trainer_ask(const uint8_t* prompt_ptr, size_t prompt_len) {
+    std::string p = lityx::ai::c_bytes_to_str(prompt_ptr, prompt_len);
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    return lityx::ai::make_c_slice(get_default_trainer_locked().generate(p, 128, 0.25f, 16, 0.90f, 1.12f));
+}
+
+LityxStrSlice lityx_rt_ai_trainer_info() {
+    std::lock_guard<std::mutex> lock(g_default_trainer_mu);
+    return lityx::ai::make_c_slice(get_default_trainer_locked().describe());
 }
 
 } // extern "C"

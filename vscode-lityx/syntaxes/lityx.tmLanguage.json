@@ -7,6 +7,7 @@
     { "include": "#attributes" },
     { "include": "#package-declaration" },
     { "include": "#import-declaration" },
+    { "include": "#fstrings" },
     { "include": "#strings" },
     { "include": "#chars" },
     { "include": "#numbers" },
@@ -53,7 +54,7 @@
     "import-declaration": {
       "patterns": [
         {
-          "match": "^\\s*(import)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+          "match": "^\\s*(import)\\s+([A-Za-z_][A-Za-z0-9_]*(?:[.:][A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
           "captures": {
             "1": { "name": "keyword.control.directive.import.lityx" },
             "2": { "name": "variable.other.namespace.lityx" },
@@ -62,13 +63,34 @@
           }
         },
         {
-          "match": "^\\s*(from)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\s+(import)\\s+(.+)$",
+          "match": "^\\s*(from)\\s+([A-Za-z_][A-Za-z0-9_]*(?:[.:][A-Za-z_][A-Za-z0-9_]*)*)\\s+(import)\\s+(.+)$",
           "captures": {
             "1": { "name": "keyword.control.directive.import.lityx" },
             "2": { "name": "variable.other.namespace.lityx" },
             "3": { "name": "keyword.control.directive.import.lityx" },
             "4": { "name": "variable.other.lityx" }
           }
+        }
+      ]
+    },
+    "fstrings": {
+      "name": "string.quoted.double.interpolated.lityx",
+      "begin": "f\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.lityx",
+          "match": "\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]{1,6}\\}|.)"
+        },
+        {
+          "name": "meta.interpolation.lityx",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lityx" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lityx" } },
+          "patterns": [
+            { "include": "$self" }
+          ]
         }
       ]
     },
@@ -174,8 +196,16 @@
       ]
     },
     "builtins": {
-      "name": "support.function.builtin.lityx",
-      "match": "\\b(print|println|eprint|print_int|print_float|read_line|flush)\\b"
+      "patterns": [
+        {
+          "name": "support.function.builtin.lityx",
+          "match": "\\b(print|println|eprint|print_int|print_float|read_line|flush)\\b"
+        },
+        {
+          "name": "variable.other.namespace.lityx",
+          "match": "\\b(trainer|aimath|ailang|aiscience|aicode|ailogic|aiturkce|aihistory|aigeo|aicompute|aihealth|aiecon|aichat|aiall)\\b"
+        }
+      ]
     },
     "scoped-path": {
       "match": "\\b([A-Za-z_][A-Za-z0-9_]*)::",
@@ -191,7 +221,7 @@
     },
     "operators": {
       "name": "keyword.operator.lityx",
-      "match": "(::|->|=>|\\.\\.=|\\.\\.|<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|==|!=|<=|>=|<<|>>|&&|\\|\\||[+\\-*/%=<>!&|^~])"
+      "match": "(::|->|=>|\\.\\.=|\\.\\.|\\?\\?|<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|==|!=|<=|>=|<<|>>|&&|\\|\\||[+\\-*/%=<>!&|^~])"
     }
   }
 }

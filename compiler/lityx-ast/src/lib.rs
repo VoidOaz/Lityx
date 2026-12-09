@@ -66,6 +66,7 @@ pub struct ExternFuncDecl {
 pub struct Param {
     pub name: String,
     pub ty: TypeExpr,
+    pub default_expr: Option<Expr>,
     pub span: Span,
 }
 
@@ -168,6 +169,10 @@ pub enum StmtKind {
         ty: Option<TypeExpr>,
         init: Expr,
     },
+    LetTuple {
+        names: Vec<(String, Option<TypeExpr>, Span)>,
+        init: Expr,
+    },
     Assign {
         target: Expr,
         op: AssignOp,
@@ -185,6 +190,7 @@ pub enum StmtKind {
         body: Block,
     },
     For {
+        index_name: Option<String>,
         var_name: String,
         iterable: Expr,
         body: Block,
@@ -236,16 +242,48 @@ pub struct Expr {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum FStrPart {
+    Lit(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParam {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub default_expr: Option<Expr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LambdaBody {
+    Block(Block),
+    Expr(Box<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Int(u64),
     Float(f64),
     Bool(bool),
     Char(char),
     Str(String),
+    FStr(Vec<FStrPart>),
     Null,
     Ident(String),
     SelfExpr,
     Path(Vec<String>),
+    Tuple(Vec<Expr>),
+    Lambda {
+        params: Vec<LambdaParam>,
+        return_type: Option<TypeExpr>,
+        body: LambdaBody,
+    },
+    IfExpr {
+        cond: Box<Expr>,
+        then_block: Block,
+        else_block: Option<Block>,
+    },
     Binary {
         op: BinaryOp,
         left: Box<Expr>,
@@ -304,6 +342,7 @@ pub enum BinaryOp {
     Ge,
     And,
     Or,
+    NullCoalesce,
     BitAnd,
     BitOr,
     BitXor,

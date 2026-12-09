@@ -1,6 +1,12 @@
 use lityx_span::{Diagnostic, Span};
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum FStrTokenPart {
+    Lit(String),
+    Expr(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Module & Visibility Keywords
     Package,
@@ -65,6 +71,7 @@ pub enum TokenKind {
     IntLit(u64),
     FloatLit(f64),
     StringLit(String),
+    FString(Vec<FStrTokenPart>),
     CharLit(char),
 
     // Punctuation & Delimiters
@@ -117,6 +124,7 @@ pub enum TokenKind {
     CaretEq,    // ^=
     ShlEq,      // <<=
     ShrEq,      // >>=
+    QuestionQuestion, // ??
 
     Newline,
     Eof,
@@ -184,6 +192,11 @@ impl<'a> Lexer<'a> {
                 }
                 b'/' if self.peek_at(1) == b'*' => {
                     self.skip_block_comment();
+                }
+                b'f' if self.peek_at(1) == b'"' => {
+                    if let Some(tok) = self.lex_fstring() {
+                        tokens.push(tok);
+                    }
                 }
                 b'"' => {
                     if let Some(tok) = self.lex_string() {
@@ -384,6 +397,121 @@ impl<'a> Lexer<'a> {
         let end = self.pos;
         Some(Token {
             kind: TokenKind::StringLit(value),
+            lexeme: self.src[start..end].to_string(),
+            span: Span::new(start, end, line, col),
+        })
+    }
+
+    fn lex_fstring(&mut self) -> Option<Token> {
+        let start = self.pos;
+        let line = self.line;
+        let col = self.col;
+        self.advance(); // 'f'
+        self.advance(); // '"'
+        let mut parts = Vec::new();
+        let mut lit = String::new();
+        let mut closed = false;
+
+        while !self.is_eof() {
+            let b = self.peek();
+            if b == b'"' {
+                self.advance();
+                closed = true;
+                break;
+            }
+            if b == b'\\' {
+                self.advance();
+                match self.advance() {
+                    b'n' => lit.push('\n'),
+                    b'r' => lit.push('\r'),
+                    b't' => lit.push('\t'),
+                    b'\\' => lit.push('\\'),
+                    b'"' => lit.push('"'),
+                    b'0' => lit.push('\0'),
+                    b'{' => lit.push('{'),
+                    b'}' => lit.push('}'),
+                    other => lit.push(other as char),
+                }
+            } else if b == b'{' {
+                if self.peek_at(1) == b'{' {
+                    lit.push('{');
+                    self.advance();
+                    self.advance();
+                    continue;
+                }
+                if !lit.is_empty() {
+                    parts.push(FStrTokenPart::Lit(std::mem::take(&mut lit)));
+                }
+                self.advance(); // '{'
+                let expr_start = self.pos;
+                let mut depth = 1usize;
+                let mut in_str: u8 = 0;
+                while !self.is_eof() && depth > 0 {
+                    let eb = self.peek();
+                    if in_str != 0 {
+                        if eb == b'\\' {
+                            self.advance();
+                            self.advance();
+                            continue;
+                        }
+                        if eb == in_str {
+                            in_str = 0;
+                        }
+                        self.advance();
+                    } else if eb == b'"' || eb == b'\'' {
+                        in_str = eb;
+                        self.advance();
+                    } else if eb == b'{' {
+                        depth += 1;
+                        self.advance();
+                    } else if eb == b'}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                        self.advance();
+                    } else {
+                        self.advance();
+                    }
+                }
+                if depth != 0 {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0002",
+                        "Unterminated interpolation in f-string",
+                        Span::new(start, self.pos, line, col),
+                    ));
+                    return None;
+                }
+                let raw = self.src[expr_start..self.pos].to_string();
+                self.advance(); // '}'
+                parts.push(FStrTokenPart::Expr(raw));
+            } else if b == b'}' && self.peek_at(1) == b'}' {
+                lit.push('}');
+                self.advance();
+                self.advance();
+            } else {
+                let ch = self.src[self.pos..].chars().next().unwrap();
+                for _ in 0..ch.len_utf8() {
+                    self.advance();
+                }
+                lit.push(ch);
+            }
+        }
+
+        if !closed {
+            self.diagnostics.push(Diagnostic::error(
+                "E0002",
+                "Unterminated f-string literal",
+                Span::new(start, self.pos, line, col),
+            ));
+            return None;
+        }
+        if !lit.is_empty() {
+            parts.push(FStrTokenPart::Lit(lit));
+        }
+        let end = self.pos;
+        Some(Token {
+            kind: TokenKind::FString(parts),
             lexeme: self.src[start..end].to_string(),
             span: Span::new(start, end, line, col),
         })
@@ -742,6 +870,10 @@ impl<'a> Lexer<'a> {
             (b'^', _) => TokenKind::Caret,
             (b'~', _) => TokenKind::Tilde,
             (b'@', _) => TokenKind::At,
+            (b'?', b'?') => {
+                self.advance();
+                TokenKind::QuestionQuestion
+            }
             _ => {
                 self.diagnostics.push(Diagnostic::error(
                     "E0007",

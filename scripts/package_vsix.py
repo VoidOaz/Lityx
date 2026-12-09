@@ -118,6 +118,8 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
   <Default Extension=".vsixmanifest" ContentType="text/xml" />
   <Default Extension=".hpp" ContentType="text/plain" />
   <Default Extension=".cpp" ContentType="text/plain" />
+  <Default Extension=".lx" ContentType="text/plain" />
+  <Default Extension=".toml" ContentType="text/plain" />
 </Types>
 """
 
@@ -126,8 +128,8 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
   <Metadata>
     <Identity Language="en-US" Id="lityx" Version="2.0.0" Publisher="lityx-lang" />
     <DisplayName>Lityx Language Support</DisplayName>
-    <Description xml:space="preserve">Official Lityx (.lx) language support: bundled lityx/lx CLI, C/Python-style highlighting, .lx file icon, hardware/OS/PNG/AI runtime, and package diagnostics.</Description>
-    <Tags>lityx,llvm,systems,ai,programming-language</Tags>
+    <Description xml:space="preserve">Official Lityx (.lx) language support: bundled lityx/lx CLI, JIT runtime, 2D game engine, TCP/UDP/HTTP &amp; HMAC remote RPC, hardware/OS/PNG/AI runtime, and package diagnostics.</Description>
+    <Tags>lityx,llvm,systems,ai,game2d,networking,programming-language</Tags>
     <Categories>Programming Languages,Themes,Snippets</Categories>
     <Icon>extension/images/lityx-icon.png</Icon>
     <License>extension/LICENSE</License>
@@ -159,6 +161,9 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
         ("themes/lityx-obsidian-theme.json", False),
         ("snippets/lityx.code-snippets", False),
         ("cli/lityx-cli.js", False),
+        ("cli/lityx-runtime.js", False),
+        ("cli/lityx-studio.js", False),
+        ("cli/lityx-io-worker.js", False),
         ("cli/lai-studio.html", False),
         ("bin/lityx", True),
         ("bin/lx", True),
@@ -169,9 +174,17 @@ def build_vsix(ext_dir: Path, vsix_path: Path) -> None:
     root_dir = ext_dir.parent
     runtime_files = [
         ("runtime/lityx_ai.hpp", "extension/runtime/lityx_ai.hpp"),
+        ("runtime/lityx_knowledge_packs.hpp", "extension/runtime/lityx_knowledge_packs.hpp"),
         ("runtime/lityx_ai.cpp", "extension/runtime/lityx_ai.cpp"),
         ("runtime/lityx_ai_main.cpp", "extension/runtime/lityx_ai_main.cpp"),
+        ("runtime/lityx_rt.hpp", "extension/runtime/lityx_rt.hpp"),
+        ("runtime/lityx_rt.cpp", "extension/runtime/lityx_rt.cpp"),
+        ("stdlib/lityx.toml", "extension/stdlib/lityx.toml"),
     ]
+    stdlib_dir = root_dir / "stdlib" / "std"
+    if stdlib_dir.exists():
+        for lx_file in sorted(stdlib_dir.glob("*.lx")):
+            runtime_files.append((f"stdlib/std/{lx_file.name}", f"extension/stdlib/std/{lx_file.name}"))
 
     with zipfile.ZipFile(vsix_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", content_types)

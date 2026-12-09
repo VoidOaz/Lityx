@@ -2,11 +2,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const zlib = require('zlib');
-const cp = require('child_process');
-const http = require('http');
-const crypto = require('crypto');
 
 const VERSION = '2.0.0';
 
@@ -101,6 +96,9 @@ const STDLIB_DOCS = {
     now_ns: { sig: 'func now_ns() -> u64', doc: 'Current monotonic clock time in nanoseconds.' },
     now_ms: { sig: 'func now_ms() -> u64', doc: 'Current monotonic clock time in milliseconds.' },
     sleep_ms: { sig: 'func sleep_ms(ms: u64) -> void', doc: 'Sleep current thread for ms milliseconds.' },
+    unix_ms: { sig: 'func unix_ms() -> i64', doc: 'Current Unix epoch timestamp in milliseconds.' },
+    unix_sec: { sig: 'func unix_sec() -> i64', doc: 'Current Unix epoch timestamp in seconds.' },
+    format_iso: { sig: 'func format_iso(ms?: i64) -> str', doc: 'Format timestamp as ISO-8601 UTC string.' },
   },
   'std.hw': {
     cpu_name: { sig: 'func cpu_name() -> str', doc: 'Host CPU model string.' },
@@ -134,23 +132,131 @@ const STDLIB_DOCS = {
   'std.fs': {
     exists: { sig: 'func exists(path: str) -> bool', doc: 'Return true if file or directory exists.' },
     write_text: { sig: 'func write_text(path: str, data: str) -> bool', doc: 'Write UTF-8 text to a file.' },
+    append_text: { sig: 'func append_text(path: str, data: str) -> bool', doc: 'Append UTF-8 text to a file.' },
     write_bytes: { sig: 'func write_bytes(path: str, ptr: *u8, len: usize) -> bool', doc: 'Write raw bytes to a file.' },
     read_text: { sig: 'func read_text(path: str) -> str', doc: 'Read entire file contents as text.' },
+    read_lines: { sig: 'func read_lines(path: str) -> []str', doc: 'Read file split into lines.' },
     mkdir: { sig: 'func mkdir(path: str) -> bool', doc: 'Create directory and any missing parent directories.' },
     remove: { sig: 'func remove(path: str) -> bool', doc: 'Delete a file.' },
     file_size: { sig: 'func file_size(path: str) -> u64', doc: 'Return file size in bytes.' },
+    list_dir: { sig: 'func list_dir(path: str) -> []str', doc: 'List file and directory names in a directory.' },
+    is_dir: { sig: 'func is_dir(path: str) -> bool', doc: 'Return true if path is a directory.' },
+    copy_file: { sig: 'func copy_file(src: str, dst: str) -> bool', doc: 'Copy a file from src to dst.' },
   },
   'std.gfx': {
     Canvas: { sig: 'struct Canvas { id: u64, width: u32, height: u32 }', doc: 'RGBA pixel canvas handle.' },
     create: { sig: 'func create(width: u32, height: u32) -> Canvas', doc: 'Allocate a new RGBA pixel canvas.' },
-    clear: { sig: 'func clear(c: Canvas, r: u8, g: u8, b: u8, a: u8) -> void', doc: 'Fill canvas with an RGBA color.' },
-    set_pixel: { sig: 'func set_pixel(c: Canvas, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) -> void', doc: 'Set a single pixel at (x, y).' },
+    clear: { sig: 'func clear(c: Canvas, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Fill canvas with an RGBA color.' },
+    set_pixel: { sig: 'func set_pixel(c: Canvas, x: i32, y: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Set a single pixel at (x, y).' },
     get_pixel: { sig: 'func get_pixel(c: Canvas, x: i32, y: i32) -> u32', doc: 'Read packed RGBA pixel (0xRRGGBBAA) at (x, y).' },
-    fill_rect: { sig: 'func fill_rect(c: Canvas, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) -> void', doc: 'Fill a rectangle.' },
-    draw_line: { sig: 'func draw_line(c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a: u8) -> void', doc: 'Draw a line via Bresenham.' },
-    draw_circle: { sig: 'func draw_circle(c: Canvas, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a: u8) -> void', doc: 'Draw a filled circle.' },
+    fill_rect: { sig: 'func fill_rect(c: Canvas, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Fill a rectangle.' },
+    draw_rect: { sig: 'func draw_rect(c: Canvas, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a rectangle outline.' },
+    draw_line: { sig: 'func draw_line(c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a line via Bresenham.' },
+    draw_circle: { sig: 'func draw_circle(c: Canvas, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a filled circle.' },
+    draw_circle_outline: { sig: 'func draw_circle_outline(c: Canvas, cx: i32, cy: i32, radius: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a circle outline.' },
+    fill_triangle: { sig: 'func fill_triangle(c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a filled triangle.' },
+    blit: { sig: 'func blit(dst: Canvas, src: Canvas, dx: i32, dy: i32) -> void', doc: 'Alpha-composite sprite Canvas onto dst.' },
+    blit_region: { sig: 'func blit_region(dst: Canvas, src: Canvas, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32) -> void', doc: 'Blit a rectangular tile region from sprite sheet.' },
+    draw_text: { sig: 'func draw_text(c: Canvas, x: i32, y: i32, text: str, r: u8, g: u8, b: u8, a?: u8, scale?: i32) -> void', doc: 'Render crisp 5x7 bitmap text onto Canvas.' },
+    to_ansi: { sig: 'func to_ansi(c: Canvas) -> str', doc: 'Render Canvas as 24-bit ANSI half-block terminal string.' },
     save_png: { sig: 'func save_png(c: Canvas, path: str) -> bool', doc: 'Encode canvas and save as PNG.' },
     destroy: { sig: 'func destroy(c: Canvas) -> void', doc: 'Free canvas pixel buffer.' },
+  },
+  'std.game': {
+    Window: { sig: 'struct Window { id: u64, width: u32, height: u32 }', doc: '2D game window and framebuffer.' },
+    Vec2: { sig: 'struct Vec2 { x: f64, y: f64 }', doc: '2D floating-point vector.' },
+    Rect: { sig: 'struct Rect { x: f64, y: f64, w: f64, h: f64 }', doc: 'Axis-aligned 2D rectangle.' },
+    create_window: { sig: 'func create_window(title: str, width: i32, height: i32, target_fps?: i32) -> Window', doc: 'Create a 2D game window with target FPS.' },
+    open_live: { sig: 'func open_live(win: Window, port?: i32) -> str', doc: 'Open a live browser HTML5 canvas viewer for the game window and return its URL.' },
+    is_open: { sig: 'func is_open(win: Window) -> bool', doc: 'Return true while the window is open.' },
+    close: { sig: 'func close(win: Window) -> void', doc: 'Close the game window and release its framebuffer.' },
+    clear: { sig: 'func clear(win: Window, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Clear window framebuffer.' },
+    fill_rect: { sig: 'func fill_rect(win: Window, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a filled rectangle.' },
+    draw_rect: { sig: 'func draw_rect(win: Window, x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a rectangle outline.' },
+    draw_circle: { sig: 'func draw_circle(win: Window, cx: i32, cy: i32, rad: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a filled circle.' },
+    draw_circle_outline: { sig: 'func draw_circle_outline(win: Window, cx: i32, cy: i32, rad: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a circle outline.' },
+    draw_line: { sig: 'func draw_line(win: Window, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a line.' },
+    fill_triangle: { sig: 'func fill_triangle(win: Window, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, r: u8, g: u8, b: u8, a?: u8) -> void', doc: 'Draw a filled triangle.' },
+    draw_text: { sig: 'func draw_text(win: Window, x: i32, y: i32, text: str, r: u8, g: u8, b: u8, a?: u8, scale?: i32) -> void', doc: 'Draw bitmap text on the window.' },
+    blit: { sig: 'func blit(win: Window, sprite: Canvas, x: i32, y: i32) -> void', doc: 'Draw a sprite Canvas onto the window.' },
+    blit_region: { sig: 'func blit_region(win: Window, sprite: Canvas, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32) -> void', doc: 'Draw a sprite-sheet region onto the window.' },
+    present: { sig: 'func present(win: Window) -> void', doc: 'Present frame, poll input, and pace frame loop.' },
+    fps: { sig: 'func fps(win: Window) -> f64', doc: 'Measured frames per second.' },
+    dt: { sig: 'func dt(win: Window) -> f64', doc: 'Delta time in seconds since last frame.' },
+    key_down: { sig: 'func key_down(win: Window, key: str) -> bool', doc: 'Check if key is currently pressed.' },
+    inject_key: { sig: 'func inject_key(win: Window, key: str, down: bool) -> void', doc: 'Set simulated key state for testing.' },
+    mouse_x: { sig: 'func mouse_x(win: Window) -> i64', doc: 'Current mouse X coordinate.' },
+    mouse_y: { sig: 'func mouse_y(win: Window) -> i64', doc: 'Current mouse Y coordinate.' },
+    mouse_down: { sig: 'func mouse_down(win: Window) -> bool', doc: 'Check if mouse button is pressed.' },
+    save_frame: { sig: 'func save_frame(win: Window, path: str) -> bool', doc: 'Save current frame to PNG.' },
+    render_ansi: { sig: 'func render_ansi(win: Window) -> str', doc: 'Render frame as ANSI terminal string.' },
+    aabb_overlap: { sig: 'func aabb_overlap(x1: f64, y1: f64, w1: f64, h1: f64, x2: f64, y2: f64, w2: f64, h2: f64) -> bool', doc: 'Test axis-aligned bounding box collision.' },
+    circle_overlap: { sig: 'func circle_overlap(x1: f64, y1: f64, r1: f64, x2: f64, y2: f64, r2: f64) -> bool', doc: 'Test circle-circle collision.' },
+    point_in_rect: { sig: 'func point_in_rect(px: f64, py: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> bool', doc: 'Test whether point lies inside rectangle.' },
+    lerp: { sig: 'func lerp(a: f64, b: f64, t: f64) -> f64', doc: 'Linear interpolation.' },
+    clamp_f: { sig: 'func clamp_f(x: f64, lo: f64, hi: f64) -> f64', doc: 'Clamp float to [lo, hi].' },
+    dist: { sig: 'func dist(x1: f64, y1: f64, x2: f64, y2: f64) -> f64', doc: 'Euclidean distance between two points.' },
+  },
+  'std.net': {
+    tcp_listen: { sig: 'func tcp_listen(host: str, port: i32) -> i64', doc: 'Bind and listen for incoming TCP connections.' },
+    tcp_accept: { sig: 'func tcp_accept(server: i64, timeout_ms?: i32) -> i64', doc: 'Accept incoming TCP client socket.' },
+    tcp_connect: { sig: 'func tcp_connect(host: str, port: i32, timeout_ms?: i32) -> i64', doc: 'Connect to remote TCP host:port.' },
+    tcp_send: { sig: 'func tcp_send(sock: i64, data: str) -> i64', doc: 'Send raw UTF-8 text over TCP socket.' },
+    tcp_recv: { sig: 'func tcp_recv(sock: i64, max_bytes?: i32, timeout_ms?: i32) -> str', doc: 'Receive available raw text from TCP socket.' },
+    tcp_send_msg: { sig: 'func tcp_send_msg(sock: i64, msg: str) -> bool', doc: 'Send a 4-byte length-framed message over TCP.' },
+    tcp_recv_msg: { sig: 'func tcp_recv_msg(sock: i64, timeout_ms?: i32) -> str', doc: 'Receive a complete length-framed message over TCP.' },
+    tcp_close: { sig: 'func tcp_close(id: i64) -> bool', doc: 'Close a TCP server or client socket.' },
+    port: { sig: 'func port(server_id: i64) -> i32', doc: 'Get bound port number of a TCP/UDP listener.' },
+    udp_bind: { sig: 'func udp_bind(host: str, port: i32) -> i64', doc: 'Bind a UDP socket.' },
+    udp_send: { sig: 'func udp_send(sock: i64, host: str, port: i32, data: str) -> i64', doc: 'Send a UDP datagram.' },
+    udp_recv: { sig: 'func udp_recv(sock: i64, timeout_ms?: i32) -> str', doc: 'Receive a UDP datagram.' },
+    udp_last_peer: { sig: 'func udp_last_peer() -> str', doc: 'IP:port of last received UDP peer.' },
+    udp_close: { sig: 'func udp_close(sock: i64) -> bool', doc: 'Close UDP socket.' },
+    http_get: { sig: 'func http_get(url: str) -> str', doc: 'Perform an HTTP/HTTPS GET request.' },
+    http_post: { sig: 'func http_post(url: str, body: str, content_type?: str) -> str', doc: 'Perform an HTTP/HTTPS POST request.' },
+    http_status: { sig: 'func http_status() -> i32', doc: 'HTTP status code from last request.' },
+    resolve: { sig: 'func resolve(hostname: str) -> str', doc: 'Resolve DNS hostname to IP address.' },
+    local_ip: { sig: 'func local_ip() -> str', doc: 'Get primary local IPv4 address.' },
+    ping_tcp: { sig: 'func ping_tcp(host: str, port: i32, timeout_ms?: i32) -> f64', doc: 'Measure TCP handshake RTT in ms (-1 on failure).' },
+  },
+  'std.remote': {
+    serve: { sig: 'func serve(host: str, port: i32, secret: str) -> i64', doc: 'Start an HMAC-SHA256 authenticated remote RPC server (secret >= 8 chars).' },
+    port: { sig: 'func port(srv: i64) -> i32', doc: 'Get bound TCP port of remote server.' },
+    allow_action: { sig: 'func allow_action(srv: i64, name: str, handler: any) -> bool', doc: 'Register an allowlisted Lityx handler function for remote RPC action.' },
+    allow_command: { sig: 'func allow_command(srv: i64, alias: str, exe_path: str) -> bool', doc: 'Allowlist a non-shell executable alias for remote execution.' },
+    set_file_root: { sig: 'func set_file_root(srv: i64, root_dir: str) -> bool', doc: 'Set sandboxed root directory for remote file transfers.' },
+    poll: { sig: 'func poll(srv: i64, timeout_ms?: i32) -> i64', doc: 'Verify and dispatch pending authenticated remote requests.' },
+    stop: { sig: 'func stop(srv: i64) -> bool', doc: 'Stop remote server.' },
+    connect: { sig: 'func connect(host: str, port: i32, secret: str, timeout_ms?: i32) -> any', doc: 'Connect to an authenticated remote server.' },
+    ping: { sig: 'func ping(conn: any) -> bool', doc: 'Signed authenticated health ping.' },
+    sys_info: { sig: 'func sys_info(conn: any) -> str', doc: 'Fetch signed system metadata JSON from remote host.' },
+    call: { sig: 'func call(conn: any, action: str, payload?: str) -> str', doc: 'Invoke an allowlisted remote action.' },
+    exec: { sig: 'func exec(conn: any, alias: str, args?: str) -> str', doc: 'Run an allowlisted remote command without shell expansion.' },
+    send_file: { sig: 'func send_file(conn: any, local_path: str, remote_rel_path: str) -> bool', doc: 'Upload file into remote sandbox root.' },
+    recv_file: { sig: 'func recv_file(conn: any, remote_rel_path: str, local_path: str) -> bool', doc: 'Download file from remote sandbox root.' },
+    last_ok: { sig: 'func last_ok() -> bool', doc: 'Whether the previous remote call succeeded.' },
+    last_error: { sig: 'func last_error() -> str', doc: 'Error message from the previous remote call, if any.' },
+    close: { sig: 'func close(conn: any) -> void', doc: 'Close remote client connection.' },
+  },
+  'std.json': {
+    parse: { sig: 'func parse(text: str) -> any', doc: 'Parse JSON string.' },
+    stringify: { sig: 'func stringify(val: any) -> str', doc: 'Serialize value to compact JSON.' },
+    pretty: { sig: 'func pretty(val: any) -> str', doc: 'Serialize value to formatted JSON.' },
+    get: { sig: 'func get(obj: any, key: str) -> any', doc: 'Get field from JSON object.' },
+    has: { sig: 'func has(obj: any, key: str) -> bool', doc: 'Check if JSON object contains key.' },
+    set: { sig: 'func set(obj: any, key: str, val: any) -> any', doc: 'Set field on JSON object.' },
+    keys: { sig: 'func keys(obj: any) -> []str', doc: 'List keys of JSON object.' },
+  },
+  'std.map': {
+    create: { sig: 'func create() -> any', doc: 'Create an empty string-keyed map.' },
+    set: { sig: 'func set(m: any, key: str, val: any) -> any', doc: 'Insert or update key in map.' },
+    get: { sig: 'func get(m: any, key: str, default_val?: any) -> any', doc: 'Get value for key or default_val.' },
+    has: { sig: 'func has(m: any, key: str) -> bool', doc: 'Return true if key exists.' },
+    remove: { sig: 'func remove(m: any, key: str) -> bool', doc: 'Delete key from map.' },
+    keys: { sig: 'func keys(m: any) -> []str', doc: 'List all keys.' },
+    values: { sig: 'func values(m: any) -> []any', doc: 'List all values.' },
+    len: { sig: 'func len(m: any) -> i64', doc: 'Number of entries in map.' },
+    clear: { sig: 'func clear(m: any) -> void', doc: 'Remove all entries from map.' },
   },
   'std.sys': {
     rdtsc: { sig: 'func rdtsc() -> u64', doc: 'Read CPU timestamp counter.' },
@@ -178,6 +284,12 @@ const STDLIB_DOCS = {
     to_upper: { sig: 'func to_upper(s: str) -> str', doc: 'Convert ASCII characters to uppercase.' },
     to_lower: { sig: 'func to_lower(s: str) -> str', doc: 'Convert ASCII characters to lowercase.' },
     trim: { sig: 'func trim(s: str) -> str', doc: 'Trim leading and trailing whitespace.' },
+    replace: { sig: 'func replace(s: str, from: str, to: str) -> str', doc: 'Replace all occurrences of from with to.' },
+    split: { sig: 'func split(s: str, sep: str) -> []str', doc: 'Split string by separator.' },
+    join: { sig: 'func join(parts: []str, sep: str) -> str', doc: 'Join array elements with separator.' },
+    repeat: { sig: 'func repeat(s: str, count: i64) -> str', doc: 'Repeat string count times.' },
+    pad_left: { sig: 'func pad_left(s: str, width: i64, ch?: str) -> str', doc: 'Pad string on left to width.' },
+    char_at: { sig: 'func char_at(s: str, idx: i64) -> str', doc: 'Return character at index.' },
     from_int: { sig: 'func from_int(val: i64) -> str', doc: 'Format signed integer as decimal string.' },
     from_float: { sig: 'func from_float(val: f64) -> str', doc: 'Format float as string.' },
     to_int: { sig: 'func to_int(s: str) -> i64', doc: 'Parse decimal integer from string.' },
@@ -202,202 +314,341 @@ const STDLIB_DOCS = {
     ask: { sig: 'func ask(m: AiModel, prompt: str) -> str', doc: 'Generate a response locally from the trained neural model.' },
     ask_opts: { sig: 'func ask_opts(m: AiModel, prompt: str, max_tokens: i64, temperature: f64) -> str', doc: 'Generate a response with custom max_tokens and sampling temperature.' },
     info: { sig: 'func info(m: AiModel) -> str', doc: 'Return architecture and training metadata for the model.' },
+    enable: { sig: 'func enable(m: AiModel, pack: str) -> bool', doc: 'Attach a built-in LAI knowledge pack (e.g. std:aimath) to this model.' },
+    deep: { sig: 'func deep(m: AiModel, pack: str) -> bool', doc: 'Enable full deep curriculum for a built-in LAI knowledge pack on this model.' },
     free: { sig: 'func free(m: AiModel) -> void', doc: 'Release model memory.' },
+  },
+  'std.trainer': {
+    enable: { sig: 'func enable(pack: AiPack) -> bool', doc: 'Enable standard built-in training data from an imported AI knowledge pack.' },
+    deep: { sig: 'func deep(pack: AiPack) -> bool', doc: 'Enable deep extended curriculum training data from an imported AI knowledge pack.' },
+    train: { sig: 'func train(dataset_path?: str, out_lai_path?: str) -> bool', doc: 'Train the .lai model combining your dataset with all enabled knowledge packs.' },
+    set_name: { sig: 'func set_name(name: str) -> void', doc: 'Set the output model name.' },
+    set_preset: { sig: 'func set_preset(preset: str) -> void', doc: 'Set size preset ("auto", "nano", "micro", "small", "medium", "large", "xl").' },
+    set_epochs: { sig: 'func set_epochs(epochs: i64) -> void', doc: 'Set maximum epochs (0 = auto-search).' },
+    set_precision: { sig: 'func set_precision(precision: str) -> void', doc: 'Set saved .lai tensor precision ("f32" or "f16").' },
+    set_system: { sig: 'func set_system(system_prompt: str) -> void', doc: 'Set system instruction stored in .lai metadata.' },
+    ask: { sig: 'func ask(prompt: str) -> str', doc: 'Ask the model trained or loaded via trainer.' },
+    ask_opts: { sig: 'func ask_opts(prompt: str, max_tokens: i64, temperature: f64) -> str', doc: 'Ask with custom max_tokens and temperature.' },
+    load: { sig: 'func load(lai_path: str) -> bool', doc: 'Load an existing .lai model into trainer.' },
+    info: { sig: 'func info() -> str', doc: 'Return trainer model metadata.' },
+    reset: { sig: 'func reset() -> void', doc: 'Reset trainer configuration and enabled knowledge packs.' },
   },
 };
 
+const KNOWLEDGE_PACKS = {
+  aimath: 'Aritmetik, cebir, geometri, yüzdeler, trigonometri ve analiz veri seti (std:aimath)',
+  ailang: 'Çok dilli sözlük ve gramer veri seti: TR, EN, DE, FR, ES, IT, RU, AR, JA, KO (std:ailang)',
+  aiscience: 'Fizik, kimya, biyoloji ve astronomi veri seti (std:aiscience)',
+  aicode: 'Lityx, Rust, C++, Python, SQL ve algoritmalar veri seti (std:aicode)',
+  ailogic: 'Mantık, boole cebiri ve tümdengelim veri seti (std:ailogic)',
+  aiturkce: 'Türkçe yazım kuralları, dil bilgisi ve atasözleri (std:aiturkce)',
+  aihistory: 'Türk tarihi, Cumhuriyet, Anadolu ve dünya tarihi (std:aihistory)',
+  aigeo: 'Türkiye ve dünya coğrafyası veri seti (std:aigeo)',
+  aicompute: 'CPU/GPU, LLVM, ağ ve bilgisayar mimarisi veri seti (std:aicompute)',
+  aihealth: 'Anatomi, vitaminler ve temel sağlık bilgileri (std:aihealth)',
+  aiecon: 'Ekonomi, enflasyon, faiz ve finans kavramları (std:aiecon)',
+  aichat: 'Doğal sohbet, selamlaşma ve asistan yanıtları (std:aichat)',
+  aiall: 'Tüm yerleşik LAI bilgi paketlerini topluca etkinleştirir (std:aiall)',
+};
+
+const STD_LEAF_TO_MODULE = {
+  io: 'std.io', math: 'std.math', mem: 'std.mem', time: 'std.time',
+  hw: 'std.hw', sys: 'std.sys', os: 'std.os', fs: 'std.fs',
+  gfx: 'std.gfx', game: 'std.game', net: 'std.net', remote: 'std.remote',
+  json: 'std.json', map: 'std.map', str: 'std.str', rand: 'std.rand', ai: 'std.ai',
+};
+
+function normalizeKnowledgePackName(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('std.') || s.startsWith('std:')) s = s.slice(4);
+  return Object.prototype.hasOwnProperty.call(KNOWLEDGE_PACKS, s) ? s : null;
+}
+
+function resolveImportTarget(parts) {
+  if (!Array.isArray(parts) || parts.length === 0) return { kind: 'unknown', name: '' };
+  if (parts.length === 2 && parts[0] === 'std') {
+    const stdKey = `std.${parts[1]}`;
+    if (STDLIB_DOCS[stdKey]) return { kind: 'stdlib', name: stdKey, leaf: parts[1] };
+    const pack = normalizeKnowledgePackName(parts[1]);
+    if (pack) return { kind: 'pack', name: pack };
+  } else if (parts.length === 1) {
+    const pack = normalizeKnowledgePackName(parts[0]);
+    if (pack) return { kind: 'pack', name: pack };
+    if (parts[0] === 'trainer') return { kind: 'stdlib', name: 'std.trainer', leaf: 'trainer' };
+  }
+  return { kind: 'unknown', name: parts.join('.') };
+}
+
+const TWO_CHAR_OPS = new Set(['::', '..', '->', '=>', '==', '!=', '<=', '>=', '<<', '>>', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '??']);
+
 function tokenize(src) {
+  const len = src.length;
   const tokens = [];
   let pos = 0;
   let line = 1;
-  let col = 1;
+  let lineStart = 0;
   let parenDepth = 0;
 
-  const advance = () => {
-    const ch = src[pos++];
-    if (ch === '\n') { line++; col = 1; } else { col++; }
-    return ch;
-  };
-
-  const readEscape = () => {
-    const esc = advance();
-    if (esc === 'n') return '\n';
-    if (esc === 'r') return '\r';
-    if (esc === 't') return '\t';
-    if (esc === '\\') return '\\';
-    if (esc === '"') return '"';
-    if (esc === "'") return "'";
-    if (esc === '0') return '\0';
-    if (esc === 'x') {
+  const readEscapeAt = () => {
+    const c = src.charCodeAt(pos);
+    const esc = src[pos++];
+    if (esc === '\n') { line++; lineStart = pos; }
+    if (c === 110) return '\n';
+    if (c === 114) return '\r';
+    if (c === 116) return '\t';
+    if (c === 92) return '\\';
+    if (c === 34) return '"';
+    if (c === 39) return "'";
+    if (c === 48) return '\0';
+    if (c === 120 && pos + 2 <= len) {
       const hex = src.slice(pos, pos + 2);
-      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
-        advance(); advance();
-        return String.fromCharCode(parseInt(hex, 16));
-      }
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) { pos += 2; return String.fromCharCode(parseInt(hex, 16)); }
       return 'x';
     }
-    if (esc === 'u' && src[pos] === '{') {
-      advance();
-      let hex = '';
-      while (pos < src.length && src[pos] !== '}') hex += advance();
-      if (src[pos] === '}') advance();
+    if (c === 117 && src.charCodeAt(pos) === 123) {
+      pos++;
+      const s = pos;
+      while (pos < len && src.charCodeAt(pos) !== 125) pos++;
+      const hex = src.slice(s, pos);
+      if (src.charCodeAt(pos) === 125) pos++;
       const cpVal = parseInt(hex, 16);
-      if (!Number.isNaN(cpVal) && cpVal <= 0x10FFFF) {
-        return String.fromCodePoint(cpVal);
-      }
-      return '\uFFFD';
+      return (!Number.isNaN(cpVal) && cpVal <= 0x10FFFF) ? String.fromCodePoint(cpVal) : '\uFFFD';
     }
     return esc;
   };
 
-  while (pos < src.length) {
-    const ch = src[pos];
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
-      advance();
-      continue;
-    }
-    if (ch === '\n') {
-      const l = line, c = col;
-      advance();
+  while (pos < len) {
+    const code = src.charCodeAt(pos);
+    if (code === 32 || code === 9 || code === 13) { pos++; continue; }
+    if (code === 10) {
+      const l = line, c = pos - lineStart + 1;
+      pos++; line++; lineStart = pos;
       const prev = tokens[tokens.length - 1];
       if (parenDepth === 0 && prev && prev.type !== 'NEWLINE' && prev.type !== '{') {
         tokens.push({ type: 'NEWLINE', value: '\n', line: l, col: c });
       }
       continue;
     }
-    if (ch === '/' && src[pos + 1] === '/') {
-      while (pos < src.length && src[pos] !== '\n') advance();
-      continue;
-    }
-    if (ch === '/' && src[pos + 1] === '*') {
-      const sl = line, sc = col;
-      advance(); advance();
-      let depth = 1;
-      while (pos < src.length && depth > 0) {
-        if (src[pos] === '/' && src[pos + 1] === '*') { advance(); advance(); depth++; }
-        else if (src[pos] === '*' && src[pos + 1] === '/') { advance(); advance(); depth--; }
-        else advance();
+    if (code === 47) { // '/'
+      const nxt = src.charCodeAt(pos + 1);
+      if (nxt === 47) {
+        pos += 2;
+        while (pos < len && src.charCodeAt(pos) !== 10) pos++;
+        continue;
       }
-      if (depth > 0) {
-        const err = new Error(`E0001 (${sl}:${sc}): Unterminated block comment`);
-        err.code = 'E0001'; err.line = sl; err.col = sc;
-        throw err;
+      if (nxt === 42) {
+        const sl = line, sc = pos - lineStart + 1;
+        pos += 2;
+        let depth = 1;
+        while (pos < len && depth > 0) {
+          const c0 = src.charCodeAt(pos);
+          if (c0 === 10) { pos++; line++; lineStart = pos; }
+          else if (c0 === 47 && src.charCodeAt(pos + 1) === 42) { pos += 2; depth++; }
+          else if (c0 === 42 && src.charCodeAt(pos + 1) === 47) { pos += 2; depth--; }
+          else pos++;
+        }
+        if (depth > 0) {
+          const err = new Error(`E0001 (${sl}:${sc}): Unterminated block comment`);
+          err.code = 'E0001'; err.line = sl; err.col = sc;
+          throw err;
+        }
+        continue;
       }
-      continue;
     }
-    if (ch === '"') {
-      const l = line, c = col;
-      advance();
-      let str = '';
-      while (pos < src.length && src[pos] !== '"') {
-        if (src[pos] === '\\') {
-          advance();
-          if (pos < src.length) str += readEscape();
+
+    // f-string literal: f"..."
+    if (code === 102 && src.charCodeAt(pos + 1) === 34) {
+      const l = line, c = pos - lineStart + 1;
+      pos += 2;
+      const parts = [];
+      let lit = '';
+      let closed = false;
+      while (pos < len) {
+        const sc = src.charCodeAt(pos);
+        if (sc === 34) { pos++; closed = true; break; }
+        if (sc === 92) {
+          pos++;
+          if (pos < len) lit += readEscapeAt();
+        } else if (sc === 123) { // '{'
+          if (src.charCodeAt(pos + 1) === 123) { lit += '{'; pos += 2; continue; }
+          if (lit.length > 0) { parts.push({ kind: 'lit', value: lit }); lit = ''; }
+          pos++;
+          const exprLine = line, exprCol = pos - lineStart + 1;
+          const exprStart = pos;
+          let depth = 1;
+          let inStr = 0;
+          while (pos < len && depth > 0) {
+            const ec = src.charCodeAt(pos);
+            if (ec === 10) { line++; lineStart = pos + 1; }
+            if (inStr) {
+              if (ec === 92) { pos += 2; continue; }
+              if (ec === inStr) inStr = 0;
+            } else {
+              if (ec === 34 || ec === 39) inStr = ec;
+              else if (ec === 123) depth++;
+              else if (ec === 125) { depth--; if (depth === 0) break; }
+            }
+            pos++;
+          }
+          if (depth !== 0) {
+            const err = new Error(`E0002 (${l}:${c}): Unterminated interpolation in f-string`);
+            err.code = 'E0002'; err.line = l; err.col = c;
+            throw err;
+          }
+          parts.push({ kind: 'expr', raw: src.slice(exprStart, pos), line: exprLine, col: exprCol });
+          pos++; // consume '}'
+        } else if (sc === 125 && src.charCodeAt(pos + 1) === 125) {
+          lit += '}'; pos += 2;
         } else {
-          str += advance();
+          if (sc === 10) { line++; lineStart = pos + 1; }
+          lit += src[pos++];
         }
       }
-      if (pos >= src.length) {
+      if (!closed) {
+        const err = new Error(`E0002 (${l}:${c}): Unterminated f-string literal`);
+        err.code = 'E0002'; err.line = l; err.col = c;
+        throw err;
+      }
+      if (lit.length > 0) parts.push({ kind: 'lit', value: lit });
+      tokens.push({ type: 'FSTRING', value: parts, line: l, col: c });
+      continue;
+    }
+
+    if (code === 34) { // '"'
+      const l = line, c = pos - lineStart + 1;
+      pos++;
+      let str = '';
+      let segStart = pos;
+      while (pos < len && src.charCodeAt(pos) !== 34) {
+        const sc = src.charCodeAt(pos);
+        if (sc === 92) {
+          if (pos > segStart) str += src.slice(segStart, pos);
+          pos++;
+          if (pos < len) str += readEscapeAt();
+          segStart = pos;
+        } else {
+          if (sc === 10) { line++; lineStart = pos + 1; }
+          pos++;
+        }
+      }
+      if (pos >= len) {
         const err = new Error(`E0002 (${l}:${c}): Unterminated string literal`);
         err.code = 'E0002'; err.line = l; err.col = c;
         throw err;
       }
-      advance();
+      if (pos > segStart) str += src.slice(segStart, pos);
+      pos++;
       tokens.push({ type: 'STRING', value: str, line: l, col: c });
       continue;
     }
-    if (ch === "'") {
-      const l = line, c = col;
-      advance();
-      if (pos >= src.length) {
+
+    if (code === 39) { // "'"
+      const l = line, c = pos - lineStart + 1;
+      pos++;
+      if (pos >= len) {
         const err = new Error(`E0003 (${l}:${c}): Unterminated char literal`);
         err.code = 'E0003'; err.line = l; err.col = c;
         throw err;
       }
-      let val = advance();
-      if (val === '\\' && pos < src.length) {
-        val = readEscape();
-      }
-      if (src[pos] !== "'") {
+      let val = src[pos++];
+      if (val === '\\' && pos < len) val = readEscapeAt();
+      if (src.charCodeAt(pos) !== 39) {
         const err = new Error(`E0003 (${l}:${c}): Unterminated or multi-char literal`);
         err.code = 'E0003'; err.line = l; err.col = c;
         throw err;
       }
-      advance();
+      pos++;
       tokens.push({ type: 'CHAR', value: val, line: l, col: c });
       continue;
     }
-    if (/[0-9]/.test(ch)) {
-      const l = line, c = col;
-      let raw = '';
-      if (ch === '0' && /[xXbBoO]/.test(src[pos + 1] || '')) {
-        raw += advance() + advance();
-        while (pos < src.length && /[0-9a-fA-F_]/.test(src[pos])) raw += advance();
-        const clean = raw.replace(/_/g, '');
-        const radix = clean[1].toLowerCase() === 'x' ? 16 : clean[1].toLowerCase() === 'b' ? 2 : 8;
-        tokens.push({ type: 'INT', value: parseInt(clean.slice(2), radix), line: l, col: c });
+
+    // Number: 0-9 (48..57)
+    if (code >= 48 && code <= 57) {
+      const l = line, c = pos - lineStart + 1;
+      const start = pos;
+      const nxt = src.charCodeAt(pos + 1);
+      if (code === 48 && (nxt === 120 || nxt === 88 || nxt === 98 || nxt === 66 || nxt === 111 || nxt === 79)) {
+        pos += 2;
+        while (pos < len) {
+          const d = src.charCodeAt(pos);
+          if ((d >= 48 && d <= 57) || (d >= 97 && d <= 102) || (d >= 65 && d <= 70) || d === 95) pos++;
+          else break;
+        }
+        const raw = src.slice(start + 2, pos);
+        const clean = raw.indexOf('_') >= 0 ? raw.replace(/_/g, '') : raw;
+        const radix = (nxt === 120 || nxt === 88) ? 16 : (nxt === 98 || nxt === 66) ? 2 : 8;
+        tokens.push({ type: 'INT', value: parseInt(clean, radix), line: l, col: c });
       } else {
         let isFloat = false;
-        while (pos < src.length && /[0-9_]/.test(src[pos])) raw += advance();
-        if (src[pos] === '.' && /[0-9]/.test(src[pos + 1] || '')) {
-          isFloat = true;
-          raw += advance();
-          while (pos < src.length && /[0-9_]/.test(src[pos])) raw += advance();
+        while (pos < len) {
+          const d = src.charCodeAt(pos);
+          if ((d >= 48 && d <= 57) || d === 95) pos++; else break;
         }
-        if ((src[pos] === 'e' || src[pos] === 'E') &&
-            (/[0-9]/.test(src[pos + 1] || '') || ((src[pos + 1] === '+' || src[pos + 1] === '-') && /[0-9]/.test(src[pos + 2] || '')))) {
-          isFloat = true;
-          raw += advance();
-          if (src[pos] === '+' || src[pos] === '-') raw += advance();
-          while (pos < src.length && /[0-9_]/.test(src[pos])) raw += advance();
+        if (src.charCodeAt(pos) === 46) {
+          const d1 = src.charCodeAt(pos + 1);
+          if (d1 >= 48 && d1 <= 57) {
+            isFloat = true; pos += 2;
+            while (pos < len) { const d = src.charCodeAt(pos); if ((d >= 48 && d <= 57) || d === 95) pos++; else break; }
+          }
         }
-        const clean = raw.replace(/_/g, '');
-        tokens.push({
-          type: isFloat ? 'FLOAT' : 'INT',
-          value: isFloat ? parseFloat(clean) : parseInt(clean, 10),
-          line: l,
-          col: c,
-        });
+        const eCode = src.charCodeAt(pos);
+        if (eCode === 101 || eCode === 69) {
+          const s1 = src.charCodeAt(pos + 1), s2 = src.charCodeAt(pos + 2);
+          if ((s1 >= 48 && s1 <= 57) || ((s1 === 43 || s1 === 45) && s2 >= 48 && s2 <= 57)) {
+            isFloat = true; pos++;
+            if (s1 === 43 || s1 === 45) pos++;
+            while (pos < len) { const d = src.charCodeAt(pos); if ((d >= 48 && d <= 57) || d === 95) pos++; else break; }
+          }
+        }
+        const raw = src.slice(start, pos);
+        const clean = raw.indexOf('_') >= 0 ? raw.replace(/_/g, '') : raw;
+        tokens.push({ type: isFloat ? 'FLOAT' : 'INT', value: isFloat ? parseFloat(clean) : parseInt(clean, 10), line: l, col: c });
       }
       continue;
     }
-    if (/[A-Za-z_]/.test(ch)) {
-      const l = line, c = col;
-      let id = '';
-      while (pos < src.length && /[A-Za-z0-9_]/.test(src[pos])) id += advance();
-      tokens.push({
-        type: KEYWORDS.has(id) ? id.toUpperCase() : 'IDENT',
-        value: id,
-        line: l,
-        col: c,
-      });
+
+    // Identifier / Keyword: A-Z (65..90), a-z (97..122), _ (95)
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95) {
+      const l = line, c = pos - lineStart + 1;
+      const start = pos++;
+      while (pos < len) {
+        const ch = src.charCodeAt(pos);
+        if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 95) pos++;
+        else break;
+      }
+      const id = src.slice(start, pos);
+      tokens.push({ type: KEYWORDS.has(id) ? id.toUpperCase() : 'IDENT', value: id, line: l, col: c });
       continue;
     }
 
-    const l = line, c = col;
-    const three = src.slice(pos, pos + 3);
-    if (three === '..=' || three === '<<=' || three === '>>=') {
-      advance(); advance(); advance();
-      tokens.push({ type: three, value: three, line: l, col: c });
-      continue;
+    const l = line, c = pos - lineStart + 1;
+    if (pos + 2 < len) {
+      const three = src.slice(pos, pos + 3);
+      if (three === '..=' || three === '<<=' || three === '>>=') {
+        pos += 3;
+        tokens.push({ type: three, value: three, line: l, col: c });
+        continue;
+      }
     }
-    const two = src.slice(pos, pos + 2);
-    if (['::', '..', '->', '=>', '==', '!=', '<=', '>=', '<<', '>>', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='].includes(two)) {
-      advance(); advance();
-      tokens.push({ type: two, value: two, line: l, col: c });
-      continue;
+    if (pos + 1 < len) {
+      const two = src.slice(pos, pos + 2);
+      if (TWO_CHAR_OPS.has(two)) {
+        pos += 2;
+        tokens.push({ type: two, value: two, line: l, col: c });
+        continue;
+      }
     }
-
-    const one = advance();
-    if (one === '(' || one === '[') parenDepth++;
-    if (one === ')' || one === ']') parenDepth = Math.max(0, parenDepth - 1);
+    const one = src[pos++];
+    if (code === 40 || code === 91) parenDepth++;
+    else if (code === 41 || code === 93) parenDepth = parenDepth > 0 ? parenDepth - 1 : 0;
     tokens.push({ type: one, value: one, line: l, col: c });
   }
 
+  const endCol = pos - lineStart + 1;
   if (tokens.length && tokens[tokens.length - 1].type !== 'NEWLINE') {
-    tokens.push({ type: 'NEWLINE', value: '\n', line, col });
+    tokens.push({ type: 'NEWLINE', value: '\n', line, col: endCol });
   }
-  tokens.push({ type: 'EOF', value: '', line, col });
+  tokens.push({ type: 'EOF', value: '', line, col: endCol });
   return tokens;
 }
 
@@ -412,47 +663,71 @@ function parseError(code, tok, msg) {
   return err;
 }
 
+const END_TOKS = new Set(['NEWLINE', ';', '}', 'EOF']);
+const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=']);
+const CALL_ARG_STARTS = new Set(['IDENT', 'STRING', 'FSTRING', 'INT', 'FLOAT', 'TRUE', 'FALSE', '(', '[']);
+const CMP_OPS = new Set(['==', '!=', '<', '<=', '>', '>=']);
+const UNARY_OPS = new Set(['-', 'NOT', '!', '~', '*']);
+
 class Parser {
   constructor(tokens) {
     this.tokens = tokens;
+    this.len = tokens.length;
+    this.eofTok = tokens[tokens.length - 1];
     this.pos = 0;
   }
-  peek(off = 0) { return this.tokens[this.pos + off] || this.tokens[this.tokens.length - 1]; }
+  peek(off = 0) { const i = this.pos + off; return i < this.len ? this.tokens[i] : this.eofTok; }
   peekNonNewline(step = 1) {
-    let idx = this.pos;
-    let seen = 0;
-    while (idx < this.tokens.length) {
+    let idx = this.pos, seen = 0;
+    while (idx < this.len) {
       if (this.tokens[idx].type !== 'NEWLINE') {
         if (seen === step) return this.tokens[idx];
         seen++;
       }
       idx++;
     }
-    return this.tokens[this.tokens.length - 1];
+    return this.eofTok;
   }
   advance() {
-    const t = this.peek();
+    const t = this.pos < this.len ? this.tokens[this.pos] : this.eofTok;
     if (t.type !== 'EOF') this.pos++;
     return t;
   }
   skipSeps() {
-    while (this.peek().type === 'NEWLINE' || this.peek().type === ';') this.advance();
-  }
-  expectEnd() {
-    if (['NEWLINE', ';', '}', 'EOF'].includes(this.peek().type)) {
-      this.skipSeps();
-    } else {
-      throw parseError('E0101', this.peek(), `Expected end of statement, found '${this.peek().value}'`);
+    while (this.pos < this.len) {
+      const t = this.tokens[this.pos].type;
+      if (t === 'NEWLINE' || t === ';') this.pos++;
+      else break;
     }
   }
+  expectEnd() {
+    const t = this.pos < this.len ? this.tokens[this.pos] : this.eofTok;
+    if (END_TOKS.has(t.type)) this.skipSeps();
+    else throw parseError('E0101', t, `Expected end of statement, found '${t.value}'`);
+  }
   consume(type, msg) {
-    if (this.peek().type === type) return this.advance();
-    throw parseError('E0103', this.peek(), `${msg}; found '${this.peek().value}'`);
+    const t = this.pos < this.len ? this.tokens[this.pos] : this.eofTok;
+    if (t.type === type) { if (t.type !== 'EOF') this.pos++; return t; }
+    throw parseError('E0103', t, `${msg}; found '${t.value}'`);
+  }
+  consumeMember(msg) {
+    const t = this.pos < this.len ? this.tokens[this.pos] : this.eofTok;
+    if (t.type === 'IDENT' || t.type === 'NEW') { this.pos++; return t; }
+    throw parseError('E0103', t, `${msg}; found '${t.value}'`);
   }
   parseDotted() {
     const first = this.consume('IDENT', 'Expected identifier');
     const parts = [first.value];
     while (this.peek().type === '.') {
+      this.advance();
+      parts.push(this.consume('IDENT', 'Expected path segment').value);
+    }
+    return { parts, line: first.line, col: first.col };
+  }
+  parseImportPath() {
+    const first = this.consume('IDENT', 'Expected module path');
+    const parts = [first.value];
+    while (this.peek().type === '.' || this.peek().type === ':') {
       this.advance();
       parts.push(this.consume('IDENT', 'Expected path segment').value);
     }
@@ -471,7 +746,7 @@ class Parser {
     while (this.peek().type === 'IMPORT' || this.peek().type === 'FROM') {
       const startTok = this.advance();
       if (startTok.type === 'IMPORT') {
-        const modPath = this.parseDotted().parts;
+        const modPath = this.parseImportPath().parts;
         let alias = null;
         if (this.peek().type === 'AS') {
           this.advance();
@@ -480,7 +755,7 @@ class Parser {
         this.expectEnd();
         imports.push({ path: modPath, alias, symbols: null, line: startTok.line, col: startTok.col });
       } else {
-        const modPath = this.parseDotted().parts;
+        const modPath = this.parseImportPath().parts;
         this.consume('IMPORT', "Expected 'import'");
         const syms = [this.consume('IDENT', 'Expected symbol').value];
         while (this.peek().type === ',') {
@@ -538,15 +813,25 @@ class Parser {
     return { kind: 'Named', name: this.consume('IDENT', 'Expected type name').value };
   }
 
-  parseParams() {
+  parseParams(allowUntyped = false) {
     this.consume('(', 'Expected (');
     const params = [];
     while (this.peek().type !== ')' && this.peek().type !== 'EOF') {
       const tok = this.peek();
       const name = tok.type === 'SELF' ? (this.advance(), 'self') : this.consume('IDENT', 'Expected parameter').value;
-      this.consume(':', 'Expected :');
-      const ty = this.parseType();
-      params.push({ name, ty, line: tok.line, col: tok.col });
+      let ty = null;
+      if (this.peek().type === ':') {
+        this.advance();
+        ty = this.parseType();
+      } else if (!allowUntyped && name !== 'self') {
+        throw parseError('E0103', this.peek(), `Expected : after parameter '${name}'`);
+      }
+      let defaultExpr = null;
+      if (this.peek().type === '=') {
+        this.advance();
+        defaultExpr = this.parseExpr(0);
+      }
+      params.push({ name, ty, defaultExpr, line: tok.line, col: tok.col });
       if (this.peek().type === ',') this.advance(); else break;
     }
     this.consume(')', 'Expected )');
@@ -658,7 +943,7 @@ class Parser {
 
   parseFunc(isPublic, attrs) {
     this.consume('FUNC', 'Expected func');
-    const nameTok = this.consume('IDENT', 'Expected function name');
+    const nameTok = this.consumeMember('Expected function name');
     const params = this.parseParams();
     let ret = null;
     if (this.peek().type === '->') {
@@ -674,6 +959,22 @@ class Parser {
     const t = tok.type;
     if (t === 'LET' || t === 'VAR') {
       const mutable = this.advance().type === 'VAR';
+      if (!mutable && this.peek().type === '(') {
+        this.advance();
+        const names = [];
+        while (this.peek().type !== ')' && this.peek().type !== 'EOF') {
+          const nt = this.consume('IDENT', 'Expected variable name in tuple destructuring');
+          let ty = null;
+          if (this.peek().type === ':') { this.advance(); ty = this.parseType(); }
+          names.push({ name: nt.value, ty, line: nt.line, col: nt.col });
+          if (this.peek().type === ',') this.advance(); else break;
+        }
+        this.consume(')', 'Expected )');
+        this.consume('=', 'Expected =');
+        const init = this.parseExpr(0);
+        this.expectEnd();
+        return { kind: 'LetTuple', names, init, line: tok.line, col: tok.col };
+      }
       const name = this.consume('IDENT', 'Expected variable name').value;
       let ty = null;
       if (this.peek().type === ':') { this.advance(); ty = this.parseType(); }
@@ -684,7 +985,7 @@ class Parser {
     }
     if (t === 'RETURN') {
       this.advance();
-      const val = ['NEWLINE', ';', '}', 'EOF'].includes(this.peek().type) ? null : this.parseExpr(0);
+      const val = END_TOKS.has(this.peek().type) ? null : this.parseExpr(0);
       this.expectEnd();
       return { kind: 'Return', val, line: tok.line, col: tok.col };
     }
@@ -697,11 +998,18 @@ class Parser {
     }
     if (t === 'FOR') {
       this.advance();
-      const varName = this.consume('IDENT', 'Expected loop variable').value;
+      const firstVar = this.consume('IDENT', 'Expected loop variable').value;
+      let indexName = null;
+      let varName = firstVar;
+      if (this.peek().type === ',') {
+        this.advance();
+        indexName = firstVar;
+        varName = this.consume('IDENT', 'Expected loop item variable').value;
+      }
       this.consume('IN', "Expected 'in'");
       const iterable = this.parseExpr(0);
       const body = this.parseBlock();
-      return { kind: 'For', varName, iterable, body, line: tok.line, col: tok.col };
+      return { kind: 'For', indexName, varName, iterable, body, line: tok.line, col: tok.col };
     }
     if (t === 'LOOP') {
       this.advance();
@@ -753,11 +1061,20 @@ class Parser {
     if (t === 'CONTINUE') { this.advance(); this.expectEnd(); return { kind: 'Continue', line: tok.line, col: tok.col }; }
 
     const expr = this.parseExpr(0);
-    if (['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='].includes(this.peek().type)) {
+    if (ASSIGN_OPS.has(this.peek().type)) {
       const op = this.advance().type;
       const value = this.parseExpr(0);
       this.expectEnd();
       return { kind: 'Assign', target: expr, op, value, line: tok.line, col: tok.col };
+    }
+    if (expr.kind === 'Field' && CALL_ARG_STARTS.has(this.peek().type)) {
+      const args = [this.parseExpr(0)];
+      while (this.peek().type === ',') {
+        this.advance();
+        args.push(this.parseExpr(0));
+      }
+      this.expectEnd();
+      return { kind: 'Expr', expr: { kind: 'Call', callee: expr, args, line: expr.line, col: expr.col }, line: tok.line, col: tok.col };
     }
     this.expectEnd();
     return { kind: 'Expr', expr, line: tok.line, col: tok.col };
@@ -783,13 +1100,14 @@ class Parser {
   parseExpr(minPrec) {
     let left = this.parseUnary();
     while (true) {
-      if ((this.peek().type === '..' || this.peek().type === '..=') && minPrec <= 1) {
+      const pt = this.peek().type;
+      if ((pt === '..' || pt === '..=') && minPrec <= 1) {
         const inclusive = this.advance().type === '..=';
         const right = this.parseExpr(2);
         left = { kind: 'Range', start: left, end: right, inclusive, line: left.line, col: left.col };
         continue;
       }
-      const prec = this.binPrec(this.peek().type);
+      const prec = this.binPrec(pt);
       if (prec === 0 || prec < minPrec) break;
       const op = this.advance().value;
       const right = this.parseExpr(prec + 1);
@@ -799,15 +1117,16 @@ class Parser {
   }
 
   binPrec(t) {
-    if (t === 'OR' || t === '||') return 2;
-    if (t === 'AND' || t === '&&') return 3;
-    if (['==', '!=', '<', '<=', '>', '>='].includes(t)) return 4;
-    if (t === '|') return 5;
-    if (t === '^') return 6;
-    if (t === '&') return 7;
-    if (t === '<<' || t === '>>') return 8;
-    if (t === '+' || t === '-') return 9;
-    if (t === '*' || t === '/' || t === '%') return 10;
+    if (t === '??') return 2;
+    if (t === 'OR' || t === '||') return 3;
+    if (t === 'AND' || t === '&&') return 4;
+    if (CMP_OPS.has(t)) return 5;
+    if (t === '|') return 6;
+    if (t === '^') return 7;
+    if (t === '&') return 8;
+    if (t === '<<' || t === '>>') return 9;
+    if (t === '+' || t === '-') return 10;
+    if (t === '*' || t === '/' || t === '%') return 11;
     return 0;
   }
 
@@ -821,7 +1140,7 @@ class Parser {
       }
       return { kind: 'Unary', op: '&', operand: this.parseUnary(), line: t.line, col: t.col };
     }
-    if (['-', 'NOT', '!', '~', '*'].includes(t.type)) {
+    if (UNARY_OPS.has(t.type)) {
       const op = this.advance().value;
       return { kind: 'Unary', op, operand: this.parseUnary(), line: t.line, col: t.col };
     }
@@ -831,7 +1150,8 @@ class Parser {
   parsePostfix() {
     let expr = this.parsePrimary();
     while (true) {
-      if (this.peek().type === '(') {
+      const pt = this.peek().type;
+      if (pt === '(') {
         this.advance();
         const args = [];
         while (this.peek().type !== ')' && this.peek().type !== 'EOF') {
@@ -840,18 +1160,24 @@ class Parser {
         }
         this.consume(')', 'Expected )');
         expr = { kind: 'Call', callee: expr, args, line: expr.line, col: expr.col };
-      } else if (this.peek().type === '.') {
+      } else if (pt === '.') {
         this.advance();
-        const field = this.consume('IDENT', 'Expected field').value;
-        expr = { kind: 'Field', object: expr, field, line: expr.line, col: expr.col };
-      } else if (this.peek().type === '::' && expr.kind === 'Ident') {
+        const nt = this.peek();
+        if (nt.type === 'INT') {
+          this.advance();
+          expr = { kind: 'Field', object: expr, field: String(nt.value), line: expr.line, col: expr.col };
+        } else {
+          const field = this.consumeMember('Expected field').value;
+          expr = { kind: 'Field', object: expr, field, line: expr.line, col: expr.col };
+        }
+      } else if (pt === '::' && expr.kind === 'Ident') {
         const segs = [expr.name];
         while (this.peek().type === '::') {
           this.advance();
-          segs.push(this.consume('IDENT', 'Expected path segment').value);
+          segs.push(this.consumeMember('Expected path segment').value);
         }
         expr = { kind: 'Path', segments: segs, line: expr.line, col: expr.col };
-      } else if (this.peek().type === '[') {
+      } else if (pt === '[') {
         this.advance();
         const index = this.parseExpr(0);
         this.consume(']', 'Expected ]');
@@ -869,8 +1195,46 @@ class Parser {
     if (t.type === 'FALSE') { this.advance(); return { kind: 'Bool', value: false, line: t.line, col: t.col }; }
     if (t.type === 'CHAR') { this.advance(); return { kind: 'Char', value: t.value, line: t.line, col: t.col }; }
     if (t.type === 'STRING') { this.advance(); return { kind: 'Str', value: t.value, line: t.line, col: t.col }; }
+    if (t.type === 'FSTRING') {
+      this.advance();
+      const parts = t.value.map((p) => (p.kind === 'lit' ? p : { kind: 'expr', expr: new Parser(tokenize(p.raw)).parseExpr(0), line: p.line, col: p.col }));
+      return { kind: 'FStr', parts, line: t.line, col: t.col };
+    }
     if (t.type === 'NULL') { this.advance(); return { kind: 'Null', line: t.line, col: t.col }; }
     if (t.type === 'SELF') { this.advance(); return { kind: 'Ident', name: 'self', line: t.line, col: t.col }; }
+    if (t.type === 'FUNC') {
+      this.advance();
+      const params = this.parseParams(true);
+      let ret = null;
+      if (this.peek().type === '->') { this.advance(); ret = this.parseType(); }
+      const body = this.parseBlock();
+      return { kind: 'Lambda', params, ret, body, line: t.line, col: t.col };
+    }
+    if (t.type === '||') {
+      this.advance();
+      const body = this.peek().type === '{' ? this.parseBlock() : this.parseExpr(0);
+      return { kind: 'Lambda', params: [], ret: null, body, line: t.line, col: t.col };
+    }
+    if (t.type === '|') {
+      this.advance();
+      const params = [];
+      while (this.peek().type !== '|' && this.peek().type !== 'EOF') {
+        const pt = this.consume('IDENT', 'Expected lambda parameter');
+        let ty = null;
+        if (this.peek().type === ':') { this.advance(); ty = this.parseType(); }
+        let defaultExpr = null;
+        if (this.peek().type === '=') { this.advance(); defaultExpr = this.parseExpr(0); }
+        params.push({ name: pt.value, ty, defaultExpr, line: pt.line, col: pt.col });
+        if (this.peek().type === ',') this.advance(); else break;
+      }
+      this.consume('|', 'Expected |');
+      const body = this.peek().type === '{' ? this.parseBlock() : this.parseExpr(0);
+      return { kind: 'Lambda', params, ret: null, body, line: t.line, col: t.col };
+    }
+    if (t.type === 'IF') {
+      const node = this.parseIf();
+      return { kind: 'IfExpr', cond: node.cond, thenBlock: node.thenBlock, elseBlock: node.elseBlock, line: t.line, col: t.col };
+    }
     if (t.type === 'CAST') {
       this.advance();
       this.consume('<', 'Expected <');
@@ -908,9 +1272,19 @@ class Parser {
     }
     if (t.type === '(') {
       this.advance();
-      const inner = this.parseExpr(0);
+      const first = this.parseExpr(0);
+      if (this.peek().type === ',') {
+        const elems = [first];
+        while (this.peek().type === ',') {
+          this.advance();
+          if (this.peek().type === ')') break;
+          elems.push(this.parseExpr(0));
+        }
+        this.consume(')', 'Expected )');
+        return { kind: 'Tuple', elems, line: t.line, col: t.col };
+      }
       this.consume(')', 'Expected )');
-      return inner;
+      return first;
     }
     if (t.type === '[') {
       this.advance();
@@ -986,11 +1360,11 @@ function computeTypeMetrics(ty, structMap) {
   return { size: 8, align: 8 };
 }
 
-function checkModule(mod, absFile) {
+function checkModule(mod, absFile, cachedRoot) {
   const diags = [];
   if (absFile) {
     try {
-      validatePackagePath(mod, absFile);
+      validatePackagePath(mod, absFile, cachedRoot);
     } catch (e) {
       diags.push({
         code: 'E0212',
@@ -1004,11 +1378,10 @@ function checkModule(mod, absFile) {
 
   const structs = new Map();
   const enums = new Map();
-  const functions = new Map([
-    ['print', { params: 1 }],
-    ['println', { params: 1 }],
-    ['eprint', { params: 1 }],
-  ]);
+  const functions = new Map();
+  const importedModules = new Set();
+  const importedPacks = new Set();
+  const namespaces = new Map();
   const scopes = [new Map()];
   let inLoop = false;
   let inUnsafe = false;
@@ -1024,19 +1397,74 @@ function checkModule(mod, absFile) {
   };
 
   for (const imp of mod.imports) {
-    const joined = imp.path.join('.');
+    const resolved = resolveImportTarget(imp.path);
     const ns = imp.alias || imp.path[imp.path.length - 1];
-    const lib = STDLIB_DOCS[joined];
-    if (lib) {
+    if (resolved.kind === 'stdlib') {
+      importedModules.add(resolved.name);
+      const lib = STDLIB_DOCS[resolved.name];
       if (imp.symbols) {
         for (const sym of imp.symbols) {
-          if (sym in lib) functions.set(sym, { params: -1 });
+          if (resolved.name === 'std.time' && sym === 'Instant') {
+            structs.set('Instant', { kind: 'Struct', fields: [{ name: 'nanos' }] });
+          } else if (resolved.name === 'std.gfx' && sym === 'Canvas') {
+            structs.set('Canvas', { kind: 'Struct', fields: [{ name: 'id' }, { name: 'width' }, { name: 'height' }] });
+          } else if (resolved.name === 'std.game' && sym === 'Window') {
+            structs.set('Window', { kind: 'Struct', fields: [{ name: 'id' }, { name: 'width' }, { name: 'height' }, { name: 'canvas_id' }] });
+          } else if (resolved.name === 'std.game' && sym === 'Vec2') {
+            structs.set('Vec2', { kind: 'Struct', fields: [{ name: 'x' }, { name: 'y' }] });
+          } else if (resolved.name === 'std.game' && sym === 'Rect') {
+            structs.set('Rect', { kind: 'Struct', fields: [{ name: 'x' }, { name: 'y' }, { name: 'w' }, { name: 'h' }] });
+          } else if (resolved.name === 'std.ai' && sym === 'AiModel') {
+            structs.set('AiModel', { kind: 'Struct', fields: [{ name: 'id' }] });
+          } else if (resolved.name === 'std.ai' && sym === 'trainer') {
+            defineVar('trainer', false);
+            namespaces.set('trainer', 'std.trainer');
+            importedModules.add('std.trainer');
+          } else if (sym in lib) {
+            functions.set(sym, { min: 0, max: 99, variadic: true });
+          } else {
+            diags.push({
+              code: 'E0219',
+              message: `Symbol '${sym}' does not exist in '${resolved.name}'`,
+              line: imp.line || 1,
+              col: imp.col || 1,
+              severity: 'error',
+            });
+          }
         }
       } else {
         defineVar(ns, false);
-        if (joined === 'std.time') structs.set('Instant', { kind: 'Struct', fields: [{ name: 'nanos' }] });
-        if (joined === 'std.gfx') structs.set('Canvas', { kind: 'Struct', fields: [{ name: 'id' }, { name: 'width' }, { name: 'height' }] });
-        if (joined === 'std.ai') structs.set('AiModel', { kind: 'Struct', fields: [{ name: 'id' }] });
+        namespaces.set(ns, resolved.name);
+        if (resolved.name === 'std.io') {
+          functions.set('print', { min: 1, max: 1 });
+          functions.set('println', { min: 1, max: 1 });
+          functions.set('eprint', { min: 1, max: 1 });
+        } else if (resolved.name === 'std.time') {
+          structs.set('Instant', { kind: 'Struct', fields: [{ name: 'nanos' }] });
+        } else if (resolved.name === 'std.gfx') {
+          structs.set('Canvas', { kind: 'Struct', fields: [{ name: 'id' }, { name: 'width' }, { name: 'height' }] });
+        } else if (resolved.name === 'std.game') {
+          structs.set('Window', { kind: 'Struct', fields: [{ name: 'id' }, { name: 'width' }, { name: 'height' }, { name: 'canvas_id' }] });
+          structs.set('Vec2', { kind: 'Struct', fields: [{ name: 'x' }, { name: 'y' }] });
+          structs.set('Rect', { kind: 'Struct', fields: [{ name: 'x' }, { name: 'y' }, { name: 'w' }, { name: 'h' }] });
+        } else if (resolved.name === 'std.ai') {
+          structs.set('AiModel', { kind: 'Struct', fields: [{ name: 'id' }] });
+          defineVar('trainer', false);
+          namespaces.set('trainer', 'std.trainer');
+          importedModules.add('std.trainer');
+        }
+      }
+    } else if (resolved.kind === 'pack') {
+      if (resolved.name === 'aiall') {
+        for (const pk of Object.keys(KNOWLEDGE_PACKS)) importedPacks.add(pk);
+      } else {
+        importedPacks.add(resolved.name);
+      }
+      defineVar(ns, false);
+      if (!lookupVar('trainer')) {
+        defineVar('trainer', false);
+        namespaces.set('trainer', 'std.trainer');
+        importedModules.add('std.trainer');
       }
     }
   }
@@ -1044,34 +1472,186 @@ function checkModule(mod, absFile) {
   for (const item of mod.items) {
     if (item.kind === 'Struct' || item.kind === 'Union') structs.set(item.name, item);
     else if (item.kind === 'Enum') enums.set(item.name, new Set(item.variants.map((v) => v.name)));
-    else if (item.kind === 'Func' || item.kind === 'ExternFunc') functions.set(item.name, { params: item.params.length });
-    else if (item.kind === 'Const') defineVar(item.name, false);
+    else if (item.kind === 'Func' || item.kind === 'ExternFunc') {
+      let minArgs = 0;
+      for (const p of item.params) if (!p.defaultExpr) minArgs++;
+      functions.set(item.name, { min: minArgs, max: item.params.length });
+    } else if (item.kind === 'Const') defineVar(item.name, false);
   }
 
+  const STD_BUILTIN_TYPES = {
+    Instant: 'std.time',
+    Canvas: 'std.gfx',
+    Window: 'std.game',
+    Vec2: 'std.game',
+    Rect: 'std.game',
+    AiModel: 'std.ai',
+  };
+
+  const checkType = (ty, line, col) => {
+    if (!ty) return;
+    if (ty.kind === 'Pointer' || ty.kind === 'Slice' || ty.kind === 'Array') {
+      checkType(ty.inner, line, col);
+      return;
+    }
+    if (ty.kind === 'Named' && Object.prototype.hasOwnProperty.call(STD_BUILTIN_TYPES, ty.name)) {
+      if (!structs.has(ty.name)) {
+        diags.push({
+          code: 'E0219',
+          message: `Missing required import '${STD_BUILTIN_TYPES[ty.name]}' for type '${ty.name}'`,
+          line: line || 1,
+          col: col || 1,
+          severity: 'error',
+        });
+      }
+    }
+  };
+
   for (const item of mod.items) {
-    if (item.kind === 'Impl' && !structs.has(item.target)) {
-      diags.push({
-        code: 'E0214',
-        message: `Cannot implement methods for unknown type '${item.target}'`,
-        line: item.line || 1,
-        col: item.col || 1,
-        severity: 'error',
-      });
+    if (item.kind === 'Func' || item.kind === 'ExternFunc') {
+      for (const p of item.params) checkType(p.ty, p.line || item.line, p.col || item.col);
+      checkType(item.ret, item.line, item.col);
+    } else if (item.kind === 'Struct' || item.kind === 'Union') {
+      for (const f of item.fields) checkType(f.ty, item.line, item.col);
+    } else if (item.kind === 'Const') {
+      checkType(item.ty, item.line, item.col);
+    } else if (item.kind === 'TypeAlias') {
+      checkType(item.target, item.line, item.col);
+    } else if (item.kind === 'Impl') {
+      if (!structs.has(item.target)) {
+        diags.push({
+          code: 'E0214',
+          message: `Cannot implement methods for unknown type '${item.target}'`,
+          line: item.line || 1,
+          col: item.col || 1,
+          severity: 'error',
+        });
+      }
+      for (const m of item.methods) {
+        for (const p of m.params) checkType(p.ty, p.line || m.line, p.col || m.col);
+        checkType(m.ret, m.line, m.col);
+      }
     }
   }
+
+  const IO_GLOBAL_SYMS = new Set(['print', 'println', 'eprint']);
+
+  const checkPackArg = (arg, methodName, line, col) => {
+    if (!arg) return;
+    if (arg.kind === 'Ident') {
+      const norm = normalizeKnowledgePackName(arg.name);
+      if (norm && !importedPacks.has(norm)) {
+        diags.push({
+          code: 'E0219',
+          message: `Missing required import for AI knowledge pack '${norm}' used in '${methodName}' (add 'import std:${norm}' or 'import ${norm}')`,
+          line: arg.line || line || 1,
+          col: arg.col || col || 1,
+          severity: 'error',
+        });
+        return;
+      }
+    } else if (arg.kind === 'Str') {
+      const norm = normalizeKnowledgePackName(arg.value);
+      if (!norm) {
+        diags.push({
+          code: 'E0219',
+          message: `Unknown AI knowledge pack '${arg.value}' passed to '${methodName}'`,
+          line: arg.line || line || 1,
+          col: arg.col || col || 1,
+          severity: 'error',
+        });
+        return;
+      }
+      if (!importedPacks.has(norm)) {
+        diags.push({
+          code: 'E0219',
+          message: `Missing required import for AI knowledge pack '${norm}' used in '${methodName}' (add 'import std:${norm}' or 'import ${norm}')`,
+          line: arg.line || line || 1,
+          col: arg.col || col || 1,
+          severity: 'error',
+        });
+        return;
+      }
+    }
+    checkExpr(arg);
+  };
+
+  const checkIdentWithImportHint = (name, line, col, isCall = false) => {
+    if (IO_GLOBAL_SYMS.has(name)) {
+      diags.push({
+        code: 'E0219',
+        message: `Missing required import 'std.io' for '${name}(...)' (add 'import std.io')`,
+        line: line || 1,
+        col: col || 1,
+        severity: 'error',
+      });
+      return;
+    }
+    if (name === 'trainer') {
+      diags.push({
+        code: 'E0219',
+        message: "Missing required import for 'trainer' (add 'import std.ai' or an AI knowledge pack such as 'import std:aimath')",
+        line: line || 1,
+        col: col || 1,
+        severity: 'error',
+      });
+      return;
+    }
+    const pack = normalizeKnowledgePackName(name);
+    if (pack) {
+      diags.push({
+        code: 'E0219',
+        message: `Missing required import for AI knowledge pack '${pack}' (add 'import std:${pack}' or 'import ${pack}')`,
+        line: line || 1,
+        col: col || 1,
+        severity: 'error',
+      });
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(STD_LEAF_TO_MODULE, name)) {
+      const modName = STD_LEAF_TO_MODULE[name];
+      diags.push({
+        code: 'E0219',
+        message: `Missing required import '${modName}' to use '${name}' (add 'import ${modName}')`,
+        line: line || 1,
+        col: col || 1,
+        severity: 'error',
+      });
+      return;
+    }
+    diags.push({
+      code: 'E0208',
+      message: isCall ? `Undefined function '${name}'` : `Undefined identifier '${name}'`,
+      line: line || 1,
+      col: col || 1,
+      severity: 'error',
+    });
+  };
 
   const checkExpr = (e) => {
     if (!e) return;
     switch (e.kind) {
       case 'Ident':
         if (!lookupVar(e.name) && !functions.has(e.name) && !structs.has(e.name) && !enums.has(e.name)) {
-          diags.push({ code: 'E0208', message: `Undefined identifier '${e.name}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+          checkIdentWithImportHint(e.name, e.line, e.col, false);
         }
         break;
       case 'Path': {
         const [ty, mem] = e.segments;
-        if (enums.has(ty) && !enums.get(ty).has(mem)) {
-          diags.push({ code: 'E0218', message: `Enum '${ty}' has no variant '${mem}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+        if (enums.has(ty)) {
+          if (!enums.get(ty).has(mem)) {
+            diags.push({ code: 'E0218', message: `Enum '${ty}' has no variant '${mem}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+          }
+        } else if (Object.prototype.hasOwnProperty.call(STD_BUILTIN_TYPES, ty) && !structs.has(ty)) {
+          diags.push({
+            code: 'E0219',
+            message: `Missing required import '${STD_BUILTIN_TYPES[ty]}' for '${ty}::${mem}'`,
+            line: e.line || 1,
+            col: e.col || 1,
+            severity: 'error',
+          });
+        } else if (!structs.has(ty)) {
+          diags.push({ code: 'E0208', message: `Unknown type or enum '${ty}' in path '${e.segments.join('::')}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
         }
         break;
       }
@@ -1085,12 +1665,23 @@ function checkModule(mod, absFile) {
         checkExpr(e.left); checkExpr(e.right);
         break;
       case 'Cast':
+        checkType(e.ty, e.line, e.col);
         checkExpr(e.expr);
         break;
       case 'StructInit': {
         const st = structs.get(e.name);
         if (!st) {
-          diags.push({ code: 'E0208', message: `Unknown struct '${e.name}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+          if (Object.prototype.hasOwnProperty.call(STD_BUILTIN_TYPES, e.name)) {
+            diags.push({
+              code: 'E0219',
+              message: `Missing required import '${STD_BUILTIN_TYPES[e.name]}' for struct '${e.name}'`,
+              line: e.line || 1,
+              col: e.col || 1,
+              severity: 'error',
+            });
+          } else {
+            diags.push({ code: 'E0208', message: `Unknown struct '${e.name}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+          }
         } else {
           const validFields = new Set(st.fields.map((f) => f.name));
           for (const k of Object.keys(e.fields)) {
@@ -1109,8 +1700,29 @@ function checkModule(mod, absFile) {
         }
         break;
       }
+      case 'FStr':
+        for (const p of (e.parts || [])) {
+          if (p.kind === 'expr') checkExpr(p.expr);
+        }
+        break;
+      case 'Tuple':
       case 'ArrayInit':
         for (const el of e.elems) checkExpr(el);
+        break;
+      case 'Lambda':
+        pushScope();
+        for (const p of e.params) {
+          if (p.defaultExpr) checkExpr(p.defaultExpr);
+          defineVar(p.name, true);
+        }
+        if (e.body.kind === 'Block') checkBlock(e.body);
+        else checkExpr(e.body);
+        popScope();
+        break;
+      case 'IfExpr':
+        checkExpr(e.cond);
+        checkBlock(e.thenBlock);
+        if (e.elseBlock) checkBlock(e.elseBlock);
         break;
       case 'ArrayRepeat':
         checkExpr(e.value);
@@ -1127,15 +1739,51 @@ function checkModule(mod, absFile) {
       case 'Call':
         if (e.callee.kind === 'Ident') {
           const sig = functions.get(e.callee.name);
-          if (!sig) {
-            diags.push({ code: 'E0208', message: `Undefined function '${e.callee.name}'`, line: e.line || 1, col: e.col || 1, severity: 'error' });
-          } else if (sig.params >= 0 && e.args.length !== sig.params) {
-            diags.push({ code: 'E0204', message: `Function '${e.callee.name}' expects ${sig.params} argument(s), got ${e.args.length}`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+          const localVar = lookupVar(e.callee.name);
+          if (!sig && !localVar) {
+            checkIdentWithImportHint(e.callee.name, e.line, e.col, true);
+          } else if (sig && !sig.variadic && (e.args.length < sig.min || e.args.length > sig.max)) {
+            const expected = sig.min === sig.max ? `${sig.max}` : `${sig.min}..${sig.max}`;
+            diags.push({ code: 'E0204', message: `Function '${e.callee.name}' expects ${expected} argument(s), got ${e.args.length}`, line: e.line || 1, col: e.col || 1, severity: 'error' });
           }
-        } else if (e.callee.kind !== 'Path') {
+          for (const a of e.args) checkExpr(a);
+        } else if (e.callee.kind === 'Field') {
+          checkExpr(e.callee.object);
+          const obj = e.callee.object;
+          const field = e.callee.field;
+          const nsMod = obj.kind === 'Ident' ? namespaces.get(obj.name) : null;
+          if (nsMod) {
+            const docMap = STDLIB_DOCS[nsMod];
+            if (docMap && !(field in docMap)) {
+              diags.push({
+                code: 'E0215',
+                message: `Module '${nsMod}' has no member '${field}'`,
+                line: e.line || 1,
+                col: e.col || 1,
+                severity: 'error',
+              });
+            }
+          }
+          const isTrainerPackCall = nsMod === 'std.trainer' && (field === 'enable' || field === 'deep');
+          const isAiPackCall = nsMod === 'std.ai' && (field === 'enable' || field === 'deep');
+          if (isTrainerPackCall) {
+            if (e.args.length === 0) {
+              diags.push({ code: 'E0204', message: `trainer.${field} expects at least 1 knowledge pack argument`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+            }
+            for (const a of e.args) checkPackArg(a, `trainer.${field}`, e.line, e.col);
+          } else if (isAiPackCall) {
+            if (e.args.length < 2) {
+              diags.push({ code: 'E0204', message: `ai.${field} expects (model, pack) arguments`, line: e.line || 1, col: e.col || 1, severity: 'error' });
+            }
+            if (e.args.length > 0) checkExpr(e.args[0]);
+            for (let i = 1; i < e.args.length; i++) checkPackArg(e.args[i], `ai.${field}`, e.line, e.col);
+          } else {
+            for (const a of e.args) checkExpr(a);
+          }
+        } else {
           checkExpr(e.callee);
+          for (const a of e.args) checkExpr(a);
         }
-        for (const a of e.args) checkExpr(a);
         break;
     }
   };
@@ -1149,8 +1797,16 @@ function checkModule(mod, absFile) {
   const checkStmt = (s) => {
     switch (s.kind) {
       case 'Let':
+        checkType(s.ty, s.line, s.col);
         checkExpr(s.init);
         defineVar(s.name, s.mutable);
+        break;
+      case 'LetTuple':
+        checkExpr(s.init);
+        for (const n of s.names) {
+          checkType(n.ty, n.line, n.col);
+          defineVar(n.name, false);
+        }
         break;
       case 'Assign': {
         checkExpr(s.value);
@@ -1188,6 +1844,7 @@ function checkModule(mod, absFile) {
         checkExpr(s.iterable);
         const prev = inLoop; inLoop = true;
         pushScope();
+        if (s.indexName) defineVar(s.indexName, false);
         defineVar(s.varName, false);
         checkBlock(s.body);
         popScope();
@@ -1237,19 +1894,25 @@ function checkModule(mod, absFile) {
   for (const item of mod.items) {
     if (item.kind === 'Func') {
       pushScope();
-      for (const p of item.params) defineVar(p.name, true);
+      for (const p of item.params) {
+        if (p.defaultExpr) checkExpr(p.defaultExpr);
+        defineVar(p.name, true);
+      }
       checkBlock(item.body);
       popScope();
     } else if (item.kind === 'Impl') {
       for (const m of item.methods) {
         pushScope();
-        for (const p of m.params) defineVar(p.name, true);
+        for (const p of m.params) {
+          if (p.defaultExpr) checkExpr(p.defaultExpr);
+          defineVar(p.name, true);
+        }
         checkBlock(m.body);
         popScope();
       }
     } else if (item.kind === 'Const') {
       checkExpr(item.value);
-    } else if (!['Struct', 'Union', 'Enum', 'TypeAlias', 'ExternFunc'].includes(item.kind)) {
+    } else if (item.kind !== 'Struct' && item.kind !== 'Union' && item.kind !== 'Enum' && item.kind !== 'TypeAlias' && item.kind !== 'ExternFunc') {
       checkStmt(item);
     }
   }
@@ -1474,12 +2137,13 @@ function ensureNativeAiBinary(baseDir, throwOnError = true) {
   const srcMain = path.join(rtDir, 'lityx_ai_main.cpp');
   const srcEngine = path.join(rtDir, 'lityx_ai.cpp');
   const srcHdr = path.join(rtDir, 'lityx_ai.hpp');
-  const mtimeKey = [srcMain, srcEngine, srcHdr]
+  const srcPacks = path.join(rtDir, 'lityx_knowledge_packs.hpp');
+  const mtimeKey = [srcMain, srcEngine, srcHdr, srcPacks]
     .map((p) => {
       try { return Math.trunc(fs.statSync(p).mtimeMs) + ':' + fs.statSync(p).size; } catch { return '0'; }
     })
     .join('_')
-    .replace(/[^a-zA-Z0-9_]/g, '') + `_${process.platform}_${process.arch}_avx2fma_v3`;
+    .replace(/[^a-zA-Z0-9_]/g, '') + `_${process.platform}_${process.arch}_avx2fma_v5_knowledge_packs`;
 
   const binExt = process.platform === 'win32' ? '.exe' : '';
   let hash = 2166136261;
@@ -1697,6 +2361,28 @@ class LaiJsModel {
         this.ropeSin[p * half + i] = Math.sin(angle);
       }
     }
+    this.tokNextPending = new Int8Array(this.idToBytes.length * 4).fill(-1);
+    for (let v = 6; v < this.idToBytes.length; v++) {
+      const bytes = this.idToBytes[v];
+      for (let st0 = 0; st0 < 4; st0++) {
+        let st = st0;
+        let ok = true;
+        for (let bi = 0; bi < bytes.length; bi++) {
+          const b = bytes[bi];
+          if (st > 0) {
+            if ((b & 0xc0) !== 0x80) { ok = false; break; }
+            st--;
+          } else {
+            if (b < 0x80) st = 0;
+            else if (b >= 0xc2 && b <= 0xdf) st = 1;
+            else if (b >= 0xe0 && b <= 0xef) st = 2;
+            else if (b >= 0xf0 && b <= 0xf4) st = 3;
+            else { ok = false; break; }
+          }
+        }
+        this.tokNextPending[v * 4 + st0] = ok ? st : -1;
+      }
+    }
   }
 
   describe() {
@@ -1749,6 +2435,13 @@ class LaiJsModel {
 
   encodeConversationPrompt(history, maxCtxTokens) {
     const cleaned = [];
+    const trimmedSys = String(this.systemPrompt || '').trim();
+    const hasExplicitSys = (Array.isArray(history) ? history : []).some(
+      (t) => String((t && t.role) || '').trim().toLowerCase() === 'system' && String((t && t.content) || '').trim().length > 0
+    );
+    if (trimmedSys && !hasExplicitSys) {
+      cleaned.push({ role: 'system', content: trimmedSys });
+    }
     for (const t of (Array.isArray(history) ? history : [])) {
       const content = String((t && t.content) || '').trim();
       const role = String((t && t.role) || 'user').trim().toLowerCase();
@@ -1795,9 +2488,16 @@ class LaiJsModel {
     return seq;
   }
 
-  generate(prompt, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
+  encodeChatPrompt(prompt) {
     const pToks = this.encode(prompt);
-    let ids = [1, 3, ...pToks, 4]; // BOS, USER, ..., BOT
+    const sys = String(this.systemPrompt || '').trim();
+    if (!sys) return [1, 3, ...pToks, 4];
+    const sToks = this.encode(sys);
+    return [1, 5, ...sToks, 5, 3, ...pToks, 4];
+  }
+
+  generate(prompt, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
+    let ids = this.encodeChatPrompt(prompt);
     if (ids.length >= this.cfg.max_seq_len) ids = ids.slice(0, this.cfg.max_seq_len - 1);
     return this.generateFromIds(ids, maxNewTokens, temperature, topK, topP, repeatPenalty);
   }
@@ -1918,12 +2618,51 @@ class LaiJsModel {
 
     const generated = [];
     const outChunks = [];
+    let pendingUtf8 = 0;
     const limit = Math.min(maxNewTokens, this.cfg.max_seq_len - pos);
     for (let sIdx = 0; sIdx < limit; sIdx++) {
-      logits[0] = logits[1] = logits[3] = logits[4] = logits[5] = -1e9;
-      if (repeatPenalty > 1.0) {
-        for (const prev of generated) {
-          logits[prev] = logits[prev] > 0 ? logits[prev] / repeatPenalty : logits[prev] * repeatPenalty;
+      logits[0] = logits[1] = logits[4] = logits[5] = -1e9;
+      if (pendingUtf8 > 0) {
+        logits[2] = logits[3] = -1e9;
+      }
+      let validCount = 0;
+      for (let vIdx = 6; vIdx < V; vIdx++) {
+        if (this.tokNextPending[vIdx * 4 + pendingUtf8] < 0) {
+          logits[vIdx] = -1e9;
+        } else {
+          validCount++;
+        }
+      }
+      if (validCount === 0 && pendingUtf8 > 0) {
+        for (let b = 0x80; b <= 0xbf; b++) {
+          const vid = 6 + b;
+          if (vid < V) logits[vid] = Math.max(logits[vid], -50);
+        }
+      }
+
+      if (repeatPenalty > 1.0 && generated.length > 0) {
+        const winStart = Math.max(0, generated.length - 64);
+        const seen = new Set();
+        for (let gi = winStart; gi < generated.length; gi++) {
+          const prev = generated[gi];
+          if (seen.has(prev) || prev < 6 || (prev >= 134 && prev < 262)) continue;
+          seen.add(prev);
+          if (logits[prev] > -1e8) {
+            logits[prev] = logits[prev] > 0 ? logits[prev] / repeatPenalty : logits[prev] * repeatPenalty;
+          }
+        }
+      }
+
+      if (generated.length >= 2 && pendingUtf8 === 0) {
+        const a = generated[generated.length - 2];
+        const b = generated[generated.length - 1];
+        for (let gi = 0; gi + 2 < generated.length; gi++) {
+          if (generated[gi] === a && generated[gi + 1] === b) {
+            const banned = generated[gi + 2];
+            if (banned >= 6 && !(banned >= 134 && banned < 262) && banned < V) {
+              logits[banned] = -1e9;
+            }
+          }
         }
       }
 
@@ -1934,10 +2673,13 @@ class LaiJsModel {
           if (logits[vIdx] > bestVal) { bestVal = logits[vIdx]; nextId = vIdx; }
         }
       } else {
-        const cand = new Array(V);
-        for (let vIdx = 0; vIdx < V; vIdx++) cand[vIdx] = [logits[vIdx] / temperature, vIdx];
+        const cand = [];
+        for (let vIdx = 0; vIdx < V; vIdx++) {
+          if (logits[vIdx] > -1e8) cand.push([logits[vIdx] / temperature, vIdx]);
+        }
+        if (cand.length === 0) break;
         cand.sort((a, b) => b[0] - a[0]);
-        const k = Math.min(topK > 0 ? topK : V, V);
+        const k = Math.min(topK > 0 ? topK : cand.length, cand.length);
         cand.length = k;
         const maxL = cand[0][0];
         let sumE = 0;
@@ -1946,13 +2688,16 @@ class LaiJsModel {
           sumE += cand[i][0];
         }
         for (let i = 0; i < cand.length; i++) cand[i][0] /= (sumE + 1e-12);
+        const minThresh = cand[0][0] * 0.05;
         let cum = 0;
-        let cut = cand.length;
+        let cut = 0;
         for (let i = 0; i < cand.length; i++) {
+          if (i > 0 && cand[i][0] < minThresh) break;
           cum += cand[i][0];
-          if (cum >= topP) { cut = i + 1; break; }
+          cut = i + 1;
+          if (cum >= topP) break;
         }
-        cand.length = cut;
+        cand.length = Math.max(1, cut);
         let renorm = 0;
         for (let i = 0; i < cand.length; i++) renorm += cand[i][0];
         const r = Math.random() * renorm;
@@ -1965,24 +2710,33 @@ class LaiJsModel {
       }
 
       if (nextId === 2 || nextId === 3) break;
+      const np = this.tokNextPending[nextId * 4 + pendingUtf8];
+      pendingUtf8 = np >= 0 ? np : 0;
       generated.push(nextId);
       if (nextId >= 6 && nextId < this.idToBytes.length) outChunks.push(this.idToBytes[nextId]);
       if (pos >= this.cfg.max_seq_len) break;
       step(nextId, pos++);
     }
-    return Buffer.concat(outChunks).toString('utf8').trim();
+    return Buffer.concat(outChunks).toString('utf8').replace(/\uFFFD/g, '').trim();
   }
 
-  generatePlannedStream(prompt, onThink, onStreamStart, onPiece, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
-    if (onThink) onThink('Baglam ve istem analiz ediliyor...');
-    const stripped = String(prompt || '').trim().replace(/[.!?]+$/, '').trim();
-    const folded = stripped
+  foldTurkishAscii(s) {
+    return String(s || '')
       .replace(/ç/g, 'c').replace(/Ç/g, 'C')
       .replace(/ğ/g, 'g').replace(/Ğ/g, 'G')
       .replace(/ı/g, 'i').replace(/İ/g, 'I')
       .replace(/ö/g, 'o').replace(/Ö/g, 'O')
       .replace(/ş/g, 's').replace(/Ş/g, 'S')
-      .replace(/ü/g, 'u').replace(/Ü/g, 'U');
+      .replace(/ü/g, 'u').replace(/Ü/g, 'U')
+      .replace(/â/g, 'a').replace(/Â/g, 'A')
+      .replace(/î/g, 'i').replace(/Î/g, 'I')
+      .replace(/û/g, 'u').replace(/Û/g, 'U');
+  }
+
+  generatePlannedStream(prompt, onThink, onStreamStart, onPiece, maxNewTokens = 128, temperature = 0.25, topK = 16, topP = 0.90, repeatPenalty = 1.12) {
+    if (onThink) onThink('Baglam ve istem analiz ediliyor...');
+    const stripped = String(prompt || '').trim().replace(/[.!?]+$/, '').trim();
+    const folded = this.foldTurkishAscii(stripped);
     const fillers = new Set(['nedir', 'nasil', 'neden', 'ne', 'ise', 'yarar', 'midir', 'mi', 'mu', 'bir', 'tur', 'hangi', 'onemlidir', 'onemi']);
     const words = folded.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const core = words.filter((w) => !fillers.has(w)).join(' ');
@@ -1996,7 +2750,7 @@ class LaiJsModel {
       for (const t of temps) {
         const txt = this.generate(perspectives[pi], maxNewTokens, t, topK, topP, repeatPenalty);
         if (!txt) continue;
-        const rWords = txt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+        const rWords = this.foldTurkishAscii(txt).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
         let hits = 0;
         for (const pw of words) {
           if (pw.length < 3 || fillers.has(pw)) continue;
@@ -2037,15 +2791,12 @@ class LaiJsModel {
     if (onThink) onThink('Sohbet gecmisi ve mevcut istem analiz ediliyor...');
     const ctxBudget = Math.max(32, this.cfg.max_seq_len - Math.min(maxNewTokens, Math.floor(this.cfg.max_seq_len / 2)));
     const mtIds = this.encodeConversationPrompt(cleanHist, ctxBudget);
-    const soloIds = [1, 3, ...this.encode(trimmedPrompt), 4];
+    const soloIds = this.encodeChatPrompt(trimmedPrompt);
     const idVariants = [mtIds, soloIds];
 
     if (onThink) onThink('Coklu sohbet baglami ve dusunce dallari karsilastiriliyor...');
     const fillers = new Set(['nedir', 'nasil', 'neden', 'ne', 'ise', 'yarar', 'midir', 'mi', 'mu', 'bir', 'tur', 'hangi', 'onemlidir', 'onemi']);
-    const folded = trimmedPrompt
-      .replace(/ç/g, 'c').replace(/Ç/g, 'C').replace(/ğ/g, 'g').replace(/Ğ/g, 'G')
-      .replace(/ı/g, 'i').replace(/İ/g, 'I').replace(/ö/g, 'o').replace(/Ö/g, 'O')
-      .replace(/ş/g, 's').replace(/Ş/g, 'S').replace(/ü/g, 'u').replace(/Ü/g, 'U');
+    const folded = this.foldTurkishAscii(trimmedPrompt);
     const words = folded.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
     const candidates = [];
@@ -2053,7 +2804,7 @@ class LaiJsModel {
       for (const t of [0.02, Math.max(0.14, temperature)]) {
         const txt = this.generateFromIds(idVariants[vi], maxNewTokens, t, topK, topP, repeatPenalty);
         if (!txt) continue;
-        const rWords = txt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+        const rWords = this.foldTurkishAscii(txt).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
         let hits = 0;
         for (const pw of words) {
           if (pw.length < 3 || fillers.has(pw)) continue;
@@ -2288,12 +3039,12 @@ function executeModule(mod, baseDir) {
     ai: {
       create: (name) => {
         const id = nextAiId++;
-        aiModels.set(id, { name: String(name || 'lityx-ai'), preset: 'auto', epochs: 0, precision: 'f32', system: '', laiPath: null, jsModel: null });
+        aiModels.set(id, { name: String(name || 'lityx-ai'), preset: 'auto', epochs: 0, precision: 'f32', system: '', packs: new Map(), laiPath: null, jsModel: null });
         return { __struct: 'AiModel', id };
       },
       create_sized: (name, preset) => {
         const id = nextAiId++;
-        aiModels.set(id, { name: String(name || 'lityx-ai'), preset: String(preset || 'auto'), epochs: 0, precision: 'f32', system: '', laiPath: null, jsModel: null });
+        aiModels.set(id, { name: String(name || 'lityx-ai'), preset: String(preset || 'auto'), epochs: 0, precision: 'f32', system: '', packs: new Map(), laiPath: null, jsModel: null });
         return { __struct: 'AiModel', id };
       },
       set_epochs: (m, epochs) => {
@@ -2308,26 +3059,63 @@ function executeModule(mod, baseDir) {
         const state = aiModels.get(m.id);
         if (state) state.system = String(sys || '');
       },
+      enable: (m, ...packs) => {
+        const state = aiModels.get(m.id);
+        if (!state) return false;
+        for (const p of packs) {
+          const raw = (p && p.__aiPack) ? p.name : String(p || '');
+          const norm = normalizeKnowledgePackName(raw);
+          if (!norm) throw new Error(`E0219: Unknown knowledge pack '${raw}'`);
+          if (!state.packs.has(norm)) state.packs.set(norm, false);
+        }
+        return true;
+      },
+      deep: (m, ...packs) => {
+        const state = aiModels.get(m.id);
+        if (!state) return false;
+        for (const p of packs) {
+          const raw = (p && p.__aiPack) ? p.name : String(p || '');
+          const norm = normalizeKnowledgePackName(raw);
+          if (!norm) throw new Error(`E0219: Unknown knowledge pack '${raw}'`);
+          state.packs.set(norm, true);
+        }
+        return true;
+      },
       train: (m, datasetPath, outLaiPath) => {
         const state = aiModels.get(m.id);
         if (!state) return false;
-        const absDataset = path.resolve(baseDir, String(datasetPath));
-        const absOut = path.resolve(baseDir, String(outLaiPath));
-        if (!fs.existsSync(absDataset)) {
+        const dsStr = datasetPath ? String(datasetPath) : '';
+        const absDataset = dsStr ? path.resolve(baseDir, dsStr) : '';
+        if (absDataset && !fs.existsSync(absDataset)) {
           console.error(`error: dataset file not found: ${absDataset}`);
           return false;
         }
+        if (!absDataset && state.packs.size === 0) {
+          console.error('error: dataset path or enabled knowledge packs required for training');
+          return false;
+        }
+        const resolvedOut = outLaiPath
+          ? String(outLaiPath)
+          : (absDataset ? path.join(path.dirname(absDataset), path.basename(absDataset, path.extname(absDataset)) + '.lai') : 'model.lai');
+        const absOut = path.resolve(baseDir, resolvedOut);
         const bin = ensureNativeAiBinary(baseDir, true);
         const args = [
           'train',
-          '--dataset', absDataset,
           '--out', absOut,
           '--name', state.name,
           '--size', state.preset,
           '--precision', state.precision,
         ];
+        if (absDataset) args.push('--dataset', absDataset);
         if (state.system) args.push('--system', state.system);
         if (state.epochs > 0) args.push('--epochs', String(state.epochs));
+        const stdPacks = [];
+        const deepPacks = [];
+        for (const [k, isDeep] of state.packs.entries()) {
+          if (isDeep) deepPacks.push(k); else stdPacks.push(k);
+        }
+        if (stdPacks.length > 0) args.push('--enable', stdPacks.join(','));
+        if (deepPacks.length > 0) args.push('--deep', deepPacks.join(','));
         const res = cp.spawnSync(bin, args, { stdio: 'inherit', cwd: baseDir });
         if (res.status === 0) {
           state.laiPath = absOut;
@@ -2353,7 +3141,7 @@ function executeModule(mod, baseDir) {
           throw new Error(`Model file not found: ${absLai}`);
         }
         const id = nextAiId++;
-        aiModels.set(id, { name: path.basename(absLai, '.lai'), preset: 'auto', epochs: 0, precision: 'f32', system: '', laiPath: absLai, jsModel: null });
+        aiModels.set(id, { name: path.basename(absLai, '.lai'), preset: 'auto', epochs: 0, precision: 'f32', system: '', packs: new Map(), laiPath: absLai, jsModel: null });
         return { __struct: 'AiModel', id };
       },
       ask: (m, prompt) => stdlib.ai.ask_opts(m, prompt, 128, 0.25),
@@ -2387,22 +3175,116 @@ function executeModule(mod, baseDir) {
     },
   };
 
-  globalScope.set('print', stdlib.io.print);
-  globalScope.set('println', stdlib.io.println);
-  globalScope.set('eprint', stdlib.io.eprint);
+  const trainerState = {
+    name: 'lityx-trainer',
+    preset: 'auto',
+    epochs: 0,
+    precision: 'f32',
+    system: '',
+    packs: new Map(),
+    model: null,
+  };
+  const syncTrainerModelRef = () => {
+    if (!trainerState.model) {
+      trainerState.model = stdlib.ai.create_sized(trainerState.name, trainerState.preset);
+    }
+    const st = aiModels.get(trainerState.model.id);
+    st.name = trainerState.name;
+    st.preset = trainerState.preset;
+    st.epochs = trainerState.epochs;
+    st.precision = trainerState.precision;
+    st.system = trainerState.system;
+    st.packs = new Map(trainerState.packs);
+    return trainerState.model;
+  };
+  stdlib.trainer = {
+    reset: () => {
+      trainerState.name = 'lityx-trainer';
+      trainerState.preset = 'auto';
+      trainerState.epochs = 0;
+      trainerState.precision = 'f32';
+      trainerState.system = '';
+      trainerState.packs.clear();
+      trainerState.model = null;
+    },
+    set_name: (n) => { trainerState.name = String(n || 'lityx-trainer'); },
+    set_preset: (p) => { trainerState.preset = String(p || 'auto'); },
+    set_epochs: (e) => { trainerState.epochs = Math.max(0, Math.trunc(Number(e))); },
+    set_precision: (p) => { trainerState.precision = String(p).toLowerCase() === 'f16' ? 'f16' : 'f32'; },
+    set_system: (s) => { trainerState.system = String(s || ''); },
+    enable: (...packs) => {
+      for (const p of packs) {
+        const raw = (p && p.__aiPack) ? p.name : String(p || '');
+        const norm = normalizeKnowledgePackName(raw);
+        if (!norm) throw new Error(`E0219: Unknown knowledge pack '${raw}'`);
+        if (!trainerState.packs.has(norm)) trainerState.packs.set(norm, false);
+      }
+      return true;
+    },
+    deep: (...packs) => {
+      for (const p of packs) {
+        const raw = (p && p.__aiPack) ? p.name : String(p || '');
+        const norm = normalizeKnowledgePackName(raw);
+        if (!norm) throw new Error(`E0219: Unknown knowledge pack '${raw}'`);
+        trainerState.packs.set(norm, true);
+      }
+      return true;
+    },
+    train: (...args) => {
+      let ds = '';
+      let out = '';
+      if (args.length === 1) {
+        const a0 = String(args[0] || '');
+        if (a0.toLowerCase().endsWith('.lai')) out = a0;
+        else ds = a0;
+      } else if (args.length >= 2) {
+        ds = String(args[0] || '');
+        out = String(args[1] || '');
+      }
+      const m = syncTrainerModelRef();
+      return stdlib.ai.train(m, ds, out);
+    },
+    load: (laiPath) => {
+      trainerState.model = stdlib.ai.load(laiPath);
+      return true;
+    },
+    ask: (prompt) => {
+      if (!trainerState.model) return '';
+      return stdlib.ai.ask(trainerState.model, prompt);
+    },
+    ask_opts: (prompt, maxTokens, temp) => {
+      if (!trainerState.model) return '';
+      return stdlib.ai.ask_opts(trainerState.model, prompt, maxTokens, temp);
+    },
+    info: () => {
+      if (!trainerState.model) return '';
+      return stdlib.ai.info(trainerState.model);
+    },
+  };
 
   for (const imp of mod.imports) {
-    const joined = imp.path.join('.');
+    const resolved = resolveImportTarget(imp.path);
     const ns = imp.alias || imp.path[imp.path.length - 1];
-    if (joined.startsWith('std.')) {
-      const modName = joined.slice(4);
-      const lib = stdlib[modName];
+    if (resolved.kind === 'stdlib') {
+      const lib = stdlib[resolved.leaf];
       if (lib) {
         if (imp.symbols) {
           for (const sym of imp.symbols) if (sym in lib) globalScope.set(sym, lib[sym]);
         } else {
           globalScope.set(ns, lib);
+          if (resolved.name === 'std.io') {
+            globalScope.set('print', stdlib.io.print);
+            globalScope.set('println', stdlib.io.println);
+            globalScope.set('eprint', stdlib.io.eprint);
+          } else if (resolved.name === 'std.ai') {
+            globalScope.set('trainer', stdlib.trainer);
+          }
         }
+      }
+    } else if (resolved.kind === 'pack') {
+      globalScope.set(ns, { __aiPack: true, name: resolved.name });
+      if (!globalScope.has('trainer')) {
+        globalScope.set('trainer', stdlib.trainer);
       }
     }
   }
@@ -2812,474 +3694,13 @@ function emitBasicLlvmIr(mod) {
 }
 
 // ============================================================================
-// 6. ENTRYPOINT
+// 5. ENTRYPOINT
 // ============================================================================
-function fmtBytesShort(bytes) {
-  if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`;
-  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(2)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(2)} KB`;
-  return `${bytes} B`;
-}
-
-function findDesktopAppBrowser() {
-  const platform = process.platform;
-  if (platform === 'win32') {
-    const pf = process.env.ProgramFiles || 'C:\\Program Files';
-    const pfx86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-    const local = process.env.LOCALAPPDATA || '';
-    const candidates = [
-      path.join(pfx86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      local ? path.join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : '',
-      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      path.join(pfx86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      local ? path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe') : '',
-      path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-      local ? path.join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') : '',
-    ].filter(Boolean);
-    for (const p of candidates) {
-      if (fs.existsSync(p)) return { bin: p, mode: 'chromium-app' };
-    }
-    for (const exe of ['msedge.exe', 'chrome.exe', 'brave.exe']) {
-      const w = cp.spawnSync('where', [exe], { encoding: 'utf8' });
-      if (w.status === 0 && (w.stdout || '').trim()) {
-        return { bin: w.stdout.trim().split(/\r?\n/)[0], mode: 'chromium-app' };
-      }
-    }
-    return { bin: null, mode: 'shell' };
-  }
-
-  if (platform === 'darwin') {
-    const macCandidates = [
-      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-    ];
-    for (const p of macCandidates) {
-      if (fs.existsSync(p)) return { bin: p, mode: 'chromium-app' };
-    }
-    return { bin: null, mode: 'shell' };
-  }
-
-  for (const cmd of ['google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser']) {
-    const whichRes = cp.spawnSync('which', [cmd], { encoding: 'utf8' });
-    if (whichRes.status === 0 && (whichRes.stdout || '').trim()) {
-      return { bin: whichRes.stdout.trim().split(/\r?\n/)[0], mode: 'chromium-app' };
-    }
-  }
-  return { bin: null, mode: 'shell' };
-}
-
-async function launchLaiStudio(absModel, options = {}) {
-  const fsize = fs.statSync(absModel).size;
-  const modelFileName = path.basename(absModel);
-  const aiBin = ensureNativeAiBinary(path.dirname(absModel), false);
-
-  let backendLabel = 'Native C++ Engine';
-  let worker = null;
-  let jsModel = null;
-  let meta = null;
-  let activeStream = null;
-  let askQueue = Promise.resolve();
-
-  const startWorker = () => new Promise((resolve, reject) => {
-    const child = cp.spawn(aiBin, ['worker', '--model', absModel], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      cwd: process.cwd(),
-    });
-    let buf = '';
-    let settled = false;
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      buf += chunk;
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).replace(/\r$/, '');
-        buf = buf.slice(idx + 1);
-        if (!settled) {
-          settled = true;
-          if (line.startsWith('READY\t')) {
-            const parts = line.split('\t');
-            resolve({
-              child,
-              info: {
-                name: parts[1] || path.basename(absModel, '.lai'),
-                nLayers: Number(parts[2] || 0),
-                dModel: Number(parts[3] || 0),
-                nHeads: Number(parts[4] || 0),
-                vocab: Number(parts[5] || 0),
-                params: Number(parts[6] || 0),
-                fmtVer: parts[7] || '2',
-                precision: parts[8] || 'f32',
-                loss: parts[9] || '0.0',
-                epochs: parts[10] || '0',
-              },
-            });
-          } else {
-            const msg = line.startsWith('ERR\t') ? Buffer.from(line.slice(4), 'base64').toString('utf8') : line;
-            reject(new Error(msg || 'Worker failed to start'));
-          }
-        } else if (activeStream) {
-          if (line.startsWith('THINK\t')) {
-            const phase = Buffer.from(line.slice(6), 'base64').toString('utf8');
-            activeStream.onThink(phase);
-          } else if (line === 'STREAM_START') {
-            activeStream.onStart();
-          } else if (line.startsWith('TOK\t')) {
-            const piece = Buffer.from(line.slice(4), 'base64').toString('utf8');
-            activeStream.onToken(piece);
-          } else if (line.startsWith('DONE\t')) {
-            const s = activeStream;
-            activeStream = null;
-            s.onDone(Number(line.slice(5) || 0));
-          } else if (line.startsWith('ERR\t')) {
-            const s = activeStream;
-            activeStream = null;
-            s.onError(new Error(Buffer.from(line.slice(4), 'base64').toString('utf8')));
-          } else if (line.startsWith('OK\t')) {
-            const s = activeStream;
-            activeStream = null;
-            s.onDoneText(Buffer.from(line.slice(3), 'base64').toString('utf8'));
-          }
-        }
-      }
-    });
-    child.on('error', (err) => {
-      if (!settled) { settled = true; reject(err); }
-      else if (activeStream) { const s = activeStream; activeStream = null; s.onError(err); }
-    });
-    child.on('exit', (code) => {
-      if (!settled) { settled = true; reject(new Error(`Worker exited (${code})`)); }
-      else if (activeStream) { const s = activeStream; activeStream = null; s.onError(new Error(`Worker exited (${code})`)); }
-    });
-  });
-
-  if (aiBin) {
-    try {
-      const started = await startWorker();
-      worker = started.child;
-      meta = started.info;
-    } catch {
-      worker = null;
-    }
-  }
-
-  if (!worker) {
-    backendLabel = 'Pure-JS Lityx Engine';
-    jsModel = LaiJsModel.load(absModel);
-    meta = {
-      name: jsModel.name,
-      nLayers: jsModel.cfg.n_layers,
-      dModel: jsModel.cfg.d_model,
-      nHeads: jsModel.cfg.n_heads,
-      vocab: jsModel.cfg.vocab_size,
-      params: jsModel.metrics.total_params,
-      fmtVer: String(jsModel.version),
-      precision: jsModel.precision,
-      loss: jsModel.metrics.final_loss.toFixed(4),
-      epochs: String(jsModel.metrics.epochs_trained),
-    };
-  }
-
-  // Persistent chat history store scoped to this .lai model path
-  const storeDir = path.join(os.homedir(), '.lityx');
-  const storeFile = path.join(storeDir, 'lai_studio_history.json');
-  const modelKey = absModel.toLowerCase();
-
-  const loadChats = () => {
-    try {
-      if (!fs.existsSync(storeFile)) return [];
-      const raw = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
-      return Array.isArray(raw[modelKey]) ? raw[modelKey] : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const saveChats = (chats) => {
-    try {
-      fs.mkdirSync(storeDir, { recursive: true });
-      let all = {};
-      if (fs.existsSync(storeFile)) {
-        try { all = JSON.parse(fs.readFileSync(storeFile, 'utf8')) || {}; } catch { all = {}; }
-      }
-      all[modelKey] = Array.isArray(chats) ? chats.slice(0, 100) : [];
-      fs.writeFileSync(storeFile, JSON.stringify(all, null, 2), 'utf8');
-    } catch {}
-  };
-
-  const studioHtmlPath = path.join(__dirname, 'lai-studio.html');
-  if (!fs.existsSync(studioHtmlPath)) {
-    throw new Error(`LAI Studio UI asset not found: ${studioHtmlPath}`);
-  }
-  const studioHtml = fs.readFileSync(studioHtmlPath, 'utf8');
-  const authToken = crypto.randomBytes(16).toString('hex');
-
-  const sseClients = new Set();
-  let seenUiConnection = false;
-  let lastHeartbeatAt = Date.now();
-  let shuttingDown = false;
-  let appChild = null;
-  let tempProfileDir = null;
-
-  const shutdownAll = () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    for (const res of sseClients) {
-      try { res.end(); } catch {}
-    }
-    sseClients.clear();
-    if (worker) {
-      try { worker.stdin.write('QUIT\n'); worker.stdin.end(); } catch {}
-      setTimeout(() => { try { worker.kill(); } catch {} }, 250);
-    }
-    if (tempProfileDir) {
-      setTimeout(() => {
-        try { fs.rmSync(tempProfileDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch {}
-      }, 350);
-    }
-    try { server.close(); } catch {}
-    setTimeout(() => process.exit(0), 300);
-  };
-
-  const readJsonBody = (req) => new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', (c) => {
-      body += c;
-      if (body.length > 4 * 1024 * 1024) reject(new Error('Body too large'));
-    });
-    req.on('end', () => {
-      try { resolve(body ? JSON.parse(body) : {}); }
-      catch { resolve({}); }
-    });
-    req.on('error', reject);
-  });
-
-  const streamPlannedAsk = (prompt, history, callbacks) => {
-    const cleanHistory = Array.isArray(history)
-      ? history
-          .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
-          .slice(-8)
-          .map((m) => ({ role: String(m.role || 'user'), content: String(m.content).trim() }))
-      : [];
-    const task = async () => {
-      if (worker) {
-        await new Promise((resolve, reject) => {
-          activeStream = {
-            onThink: callbacks.onThink,
-            onStart: callbacks.onStart,
-            onToken: callbacks.onToken,
-            onDone: (ms) => { callbacks.onDone(ms); resolve(); },
-            onDoneText: (txt) => { callbacks.onStart(); if (txt) callbacks.onToken(txt); callbacks.onDone(0); resolve(); },
-            onError: (err) => reject(err),
-          };
-          if (cleanHistory.length > 0) {
-            const payload = JSON.stringify({ prompt, history: cleanHistory });
-            const b64 = Buffer.from(payload, 'utf8').toString('base64');
-            worker.stdin.write(`STREAM_CHAT\t${b64}\t0.25\t16\t128\n`);
-          } else {
-            const b64 = Buffer.from(prompt, 'utf8').toString('base64');
-            worker.stdin.write(`STREAM_PLAN\t${b64}\t0.25\t16\t128\n`);
-          }
-        });
-      } else {
-        const t0 = Date.now();
-        jsModel.generateChatPlannedStream(
-          cleanHistory,
-          prompt,
-          callbacks.onThink,
-          callbacks.onStart,
-          callbacks.onToken,
-          128, 0.25, 16, 0.90, 1.12
-        );
-        callbacks.onDone(Date.now() - t0);
-      }
-    };
-    const next = askQueue.then(task, task);
-    askQueue = next.catch(() => {});
-    return next;
-  };
-
-  const server = http.createServer(async (req, res) => {
-    const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
-    const reqToken = parsedUrl.searchParams.get('token');
-    if (reqToken !== authToken) {
-      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Forbidden');
-      return;
-    }
-
-    if (req.method === 'GET' && parsedUrl.pathname === '/') {
-      seenUiConnection = true;
-      lastHeartbeatAt = Date.now();
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
-      res.end(studioHtml);
-      return;
-    }
-
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/meta') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({
-        fileName: modelFileName,
-        modelPath: absModel,
-        fileSize: fmtBytesShort(fsize),
-        backendLabel,
-        ...meta,
-      }));
-      return;
-    }
-
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/chats') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ chats: loadChats() }));
-      return;
-    }
-
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/chats') {
-      const body = await readJsonBody(req);
-      saveChats(body.chats);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-
-    if (req.method === 'GET' && parsedUrl.pathname === '/api/events') {
-      seenUiConnection = true;
-      lastHeartbeatAt = Date.now();
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      });
-      res.write('event: ready\ndata: {}\n\n');
-      sseClients.add(res);
-      req.on('close', () => {
-        sseClients.delete(res);
-      });
-      return;
-    }
-
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/heartbeat') {
-      seenUiConnection = true;
-      lastHeartbeatAt = Date.now();
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/shutdown') {
-      res.writeHead(204);
-      res.end();
-      shutdownAll();
-      return;
-    }
-
-    if (req.method === 'POST' && parsedUrl.pathname === '/api/chat') {
-      seenUiConnection = true;
-      lastHeartbeatAt = Date.now();
-      const body = await readJsonBody(req);
-      const prompt = String(body.prompt || '').trim();
-      const history = Array.isArray(body.history) ? body.history : [];
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      });
-
-      const sendEvent = (ev, obj) => {
-        if (!res.writableEnded) {
-          res.write(`event: ${ev}\ndata: ${JSON.stringify(obj)}\n\n`);
-        }
-      };
-
-      if (!prompt) {
-        sendEvent('error', { message: 'Boş mesaj gönderilemez.' });
-        res.end();
-        return;
-      }
-
-      try {
-        await streamPlannedAsk(prompt, history, {
-          onThink: (phase) => sendEvent('think', { phase }),
-          onStart: () => sendEvent('start', {}),
-          onToken: (piece) => sendEvent('token', { piece }),
-          onDone: (ms) => sendEvent('done', { ms }),
-        });
-      } catch (err) {
-        sendEvent('error', { message: err && err.message ? err.message : 'Model hatası' });
-      }
-      if (!res.writableEnded) res.end();
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-  });
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  const appUrl = `http://127.0.0.1:${port}/?token=${authToken}`;
-
-  console.log(`LAI Studio baslatildi (${modelFileName} | ${backendLabel}) -> ${appUrl}`);
-
-  if (!options.noLaunch) {
-    const browser = findDesktopAppBrowser();
-    if (browser.mode === 'chromium-app' && browser.bin) {
-      tempProfileDir = path.join(os.tmpdir(), `lityx-lai-studio-${process.pid}-${Date.now()}`);
-      try { fs.mkdirSync(tempProfileDir, { recursive: true }); } catch {}
-      const spawnedAt = Date.now();
-      appChild = cp.spawn(
-        browser.bin,
-        [
-          `--app=${appUrl}`,
-          `--user-data-dir=${tempProfileDir}`,
-          '--window-size=1220,820',
-          '--no-first-run',
-          '--no-default-browser-check',
-          '--disable-extensions',
-        ],
-        { stdio: 'ignore', detached: false }
-      );
-      appChild.on('exit', () => {
-        const aliveMs = Date.now() - spawnedAt;
-        if (seenUiConnection || aliveMs > 1500) {
-          shutdownAll();
-        }
-      });
-    } else if (process.platform === 'win32') {
-      cp.spawn('cmd', ['/c', 'start', '', appUrl], { stdio: 'ignore', detached: true }).unref();
-    } else if (process.platform === 'darwin') {
-      cp.spawn('open', [appUrl], { stdio: 'ignore', detached: true }).unref();
-    } else if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) {
-      cp.spawn('xdg-open', [appUrl], { stdio: 'ignore', detached: true }).unref();
-    }
-  }
-
-  // Watchdog: once UI has connected, shut down model if window is closed without beacon
-  const watchdog = setInterval(() => {
-    if (shuttingDown) {
-      clearInterval(watchdog);
-      return;
-    }
-    if (seenUiConnection && sseClients.size === 0 && (Date.now() - lastHeartbeatAt) > 4500) {
-      clearInterval(watchdog);
-      shutdownAll();
-    }
-  }, 1000);
-  if (watchdog.unref) watchdog.unref();
-
-  process.on('SIGINT', shutdownAll);
-  process.on('SIGTERM', shutdownAll);
-}
-
 function main() {
   const invokedAs = process.argv[2] === 'lx' ? 'lx' : 'lityx';
   const args = process.argv.slice(3);
 
-  if (args.length === 0 || ['help', '--help', '-h'].includes(args[0])) {
+  if (args.length === 0 || args[0] === 'help' || args[0] === '--help' || args[0] === '-h') {
     printHelp(invokedAs);
     return;
   }
@@ -3311,7 +3732,9 @@ function main() {
       console.error(`error: model file not found: ${modelArg}`);
       process.exit(1);
     }
-    launchLaiStudio(absModel, { noLaunch }).catch((err) => {
+    const { launchLaiStudio } = require('./lityx-studio');
+    const { ensureNativeAiBinary } = require('./lityx-runtime');
+    launchLaiStudio(absModel, { noLaunch }, ensureNativeAiBinary).catch((err) => {
       console.error(`error: ${err.message}`);
       process.exit(1);
     });
@@ -3335,16 +3758,18 @@ function main() {
   }
 
   // Delegate to native Rust+LLVM binary if already built in workspace
-  const root = findLityxProjectRoot(absFile) || process.cwd();
-  const nativeCandidates = [
-    path.join(root, 'target', 'release', process.platform === 'win32' ? `${invokedAs}.exe` : invokedAs),
-    path.join(root, 'target', 'debug', process.platform === 'win32' ? `${invokedAs}.exe` : invokedAs),
-  ];
-  for (const bin of nativeCandidates) {
-    if (fs.existsSync(bin)) {
-      const res = cp.spawnSync(bin, args, { stdio: 'inherit' });
-      process.exit(res.status ?? 0);
-    }
+  const projectRoot = findLityxProjectRoot(absFile);
+  const root = projectRoot || process.cwd();
+  const exeName = process.platform === 'win32' ? `${invokedAs}.exe` : invokedAs;
+  const relBin = path.join(root, 'target', 'release', exeName);
+  const dbgBin = path.join(root, 'target', 'debug', exeName);
+  if (fs.existsSync(relBin)) {
+    const res = require('child_process').spawnSync(relBin, args, { stdio: 'inherit' });
+    process.exit(res.status ?? 0);
+  }
+  if (fs.existsSync(dbgBin)) {
+    const res = require('child_process').spawnSync(dbgBin, args, { stdio: 'inherit' });
+    process.exit(res.status ?? 0);
   }
 
   try {
@@ -3359,11 +3784,9 @@ function main() {
       console.log(JSON.stringify(mod, null, 2));
       return;
     }
-    const diags = checkModule(mod, absFile);
+    const diags = checkModule(mod, absFile, projectRoot);
     if (diags.length > 0) {
-      for (const d of diags) {
-        console.error(`error[${d.code}] (${d.line}:${d.col}): ${d.message}`);
-      }
+      for (const d of diags) console.error(`error[${d.code}] (${d.line}:${d.col}): ${d.message}`);
       process.exit(1);
     }
     if (sub === 'check') {
@@ -3400,6 +3823,8 @@ module.exports = {
   KEYWORDS,
   PRIMITIVES,
   STDLIB_DOCS,
+  KNOWLEDGE_PACKS,
+  normalizeKnowledgePackName,
   tokenize,
   Parser,
   validatePackagePath,

@@ -17,6 +17,7 @@ extern "C" func lityx_rt_ai_load(lai_ptr: *u8, lai_len: usize) -> u64
 extern "C" func lityx_rt_ai_ask(id: u64, prompt_ptr: *u8, prompt_len: usize) -> str
 extern "C" func lityx_rt_ai_ask_opts(id: u64, prompt_ptr: *u8, prompt_len: usize, max_tokens: i64, temperature: f64) -> str
 extern "C" func lityx_rt_ai_info(id: u64) -> str
+extern "C" func lityx_rt_ai_enable_pack(id: u64, pack_ptr: *u8, pack_len: usize, deep: bool) -> bool
 extern "C" func lityx_rt_ai_destroy(id: u64) -> void
 
 public func create(name: str) -> AiModel {
@@ -64,6 +65,14 @@ public func ask_opts(m: AiModel, prompt: str, max_tokens: i64, temperature: f64)
 
 public func info(m: AiModel) -> str {
     return lityx_rt_ai_info(m.id)
+}
+
+public func enable(m: AiModel, pack: str) -> bool {
+    return lityx_rt_ai_enable_pack(m.id, pack.ptr, pack.len, false)
+}
+
+public func deep(m: AiModel, pack: str) -> bool {
+    return lityx_rt_ai_enable_pack(m.id, pack.ptr, pack.len, true)
 }
 
 public func free(m: AiModel) -> void {

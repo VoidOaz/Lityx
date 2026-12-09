@@ -172,6 +172,13 @@ extern "C" {
         src_is_signed: bool,
         dst_is_signed: bool,
     ) -> *mut LityxLlvmValue;
+    fn lityx_llvm_select(
+        m: *mut LityxLlvmModule,
+        cond: *mut LityxLlvmValue,
+        true_val: *mut LityxLlvmValue,
+        false_val: *mut LityxLlvmValue,
+        name: *const c_char,
+    ) -> *mut LityxLlvmValue;
     fn lityx_llvm_call(
         m: *mut LityxLlvmModule,
         f: *mut LityxLlvmFunction,
@@ -265,6 +272,7 @@ struct LocalSlot {
 struct FuncInfo {
     ptr: *mut LityxLlvmFunction,
     params: Vec<CgType>,
+    default_exprs: Vec<Option<Expr>>,
     ret: CgType,
 }
 
@@ -507,10 +515,53 @@ impl LlvmCodegen {
                 .alias
                 .clone()
                 .unwrap_or_else(|| imp.path.last().cloned().unwrap_or_default());
-            self.imports.insert(ns, joined.clone());
-            if let Some(syms) = &imp.symbols {
-                for sym in syms {
-                    self.imported_symbols.insert(sym.clone(), joined.clone());
+            let trimmed = joined.trim().to_ascii_lowercase();
+            let stripped = trimmed
+                .strip_prefix("std.")
+                .or_else(|| trimmed.strip_prefix("std:"))
+                .unwrap_or(&trimmed);
+            let is_pack = matches!(
+                stripped,
+                "aimath"
+                    | "ailang"
+                    | "aiscience"
+                    | "aicode"
+                    | "ailogic"
+                    | "aiturkce"
+                    | "aihistory"
+                    | "aigeo"
+                    | "aicompute"
+                    | "aihealth"
+                    | "aiecon"
+                    | "aichat"
+                    | "aiall"
+            );
+            if is_pack {
+                let canonical = stripped.to_string();
+                self.consts.insert(
+                    ns.clone(),
+                    (
+                        CgType::Str,
+                        Expr {
+                            kind: ExprKind::Str(canonical),
+                            span: imp.span,
+                        },
+                    ),
+                );
+                if !self.imports.contains_key("trainer") {
+                    self.imports.insert("trainer".to_string(), "std.trainer".to_string());
+                }
+            } else if joined == "trainer" || joined == "std.trainer" {
+                self.imports.insert(ns, "std.trainer".to_string());
+            } else {
+                self.imports.insert(ns, joined.clone());
+                if joined == "std.ai" && !self.imports.contains_key("trainer") {
+                    self.imports.insert("trainer".to_string(), "std.trainer".to_string());
+                }
+                if let Some(syms) = &imp.symbols {
+                    for sym in syms {
+                        self.imported_symbols.insert(sym.clone(), joined.clone());
+                    }
                 }
             }
         }
@@ -715,9 +766,12 @@ impl LlvmCodegen {
                     }
                 }
             }
+            let default_exprs: Vec<Option<Expr>> =
+                f.params.iter().map(|p| p.default_expr.clone()).collect();
             let info = FuncInfo {
                 ptr: fn_ptr,
                 params,
+                default_exprs,
                 ret,
             };
             self.functions.insert(llvm_name.to_string(), info.clone());
@@ -748,11 +802,13 @@ impl LlvmCodegen {
                 param_tys.len(),
                 true,
             );
+            let default_exprs = vec![None; params.len()];
             self.functions.insert(
                 ef.name.clone(),
                 FuncInfo {
                     ptr: fn_ptr,
                     params,
+                    default_exprs,
                     ret,
                 },
             );
@@ -878,6 +934,9 @@ impl LlvmCodegen {
                         },
                     );
                 }
+                StmtKind::LetTuple { .. } => {
+                    return Err("Tuple destructuring requires JIT/VM runtime mode".to_string());
+                }
                 StmtKind::Assign { target, op, value } => {
                     let (ptr, target_ty) = self.emit_lvalue_ptr(target)?;
                     let (rhs_raw, rhs_ty) = self.emit_expr(value)?;
@@ -985,6 +1044,7 @@ impl LlvmCodegen {
                     lityx_llvm_position_at_end(self.raw, exit_bb);
                 }
                 StmtKind::For {
+                    index_name,
                     var_name,
                     iterable,
                     body,
@@ -1019,6 +1079,23 @@ impl LlvmCodegen {
                             },
                         );
 
+                        let idx_info = if let Some(idx_n) = index_name {
+                            let icname = CString::new(idx_n.as_str()).unwrap();
+                            let islot = lityx_llvm_alloca_entry(self.raw, fn_ptr, i64_ty, icname.as_ptr());
+                            lityx_llvm_store(self.raw, lityx_llvm_const_i64(self.raw, 0), islot);
+                            let prev_i = self.locals.insert(
+                                idx_n.clone(),
+                                LocalSlot {
+                                    ptr: islot,
+                                    llvm_ty: i64_ty,
+                                    ty: CgType::i64(),
+                                },
+                            );
+                            Some((idx_n.clone(), islot, prev_i))
+                        } else {
+                            None
+                        };
+
                         let cond_bb = lityx_llvm_append_block(self.raw, fn_ptr, cond_name.as_ptr());
                         let body_bb = lityx_llvm_append_block(self.raw, fn_ptr, body_name.as_ptr());
                         let step_bb = lityx_llvm_append_block(self.raw, fn_ptr, step_name.as_ptr());
@@ -1052,9 +1129,28 @@ impl LlvmCodegen {
                             false,
                         );
                         lityx_llvm_store(self.raw, next_val, loop_slot);
+                        if let Some((_, islot, _)) = &idx_info {
+                            let cur_i = lityx_llvm_load(self.raw, i64_ty, *islot, c"istep".as_ptr());
+                            let next_i = lityx_llvm_binop_ex(
+                                self.raw,
+                                0,
+                                cur_i,
+                                lityx_llvm_const_i64(self.raw, 1),
+                                false,
+                                false,
+                            );
+                            lityx_llvm_store(self.raw, next_i, *islot);
+                        }
                         lityx_llvm_br(self.raw, cond_bb);
 
                         lityx_llvm_position_at_end(self.raw, exit_bb);
+                        if let Some((idx_n, _, prev_i)) = idx_info {
+                            if let Some(old) = prev_i {
+                                self.locals.insert(idx_n, old);
+                            } else {
+                                self.locals.remove(&idx_n);
+                            }
+                        }
                         if let Some(old) = prev_local {
                             self.locals.insert(var_name.clone(), old);
                         } else {
@@ -1073,6 +1169,18 @@ impl LlvmCodegen {
                             let i64_ty = lityx_llvm_ty_int(self.raw, 64);
                             let idx_slot = lityx_llvm_alloca_entry(self.raw, fn_ptr, i64_ty, c"for.idx".as_ptr());
                             lityx_llvm_store(self.raw, lityx_llvm_const_i64(self.raw, 0), idx_slot);
+
+                            let prev_idx_local = index_name.as_ref().map(|idx_n| {
+                                let prev_i = self.locals.insert(
+                                    idx_n.clone(),
+                                    LocalSlot {
+                                        ptr: idx_slot,
+                                        llvm_ty: i64_ty,
+                                        ty: CgType::i64(),
+                                    },
+                                );
+                                (idx_n.clone(), prev_i)
+                            });
 
                             let elem_llvm = self.llvm_type_of(&inner);
                             let cname = CString::new(var_name.as_str()).unwrap();
@@ -1131,6 +1239,13 @@ impl LlvmCodegen {
                             lityx_llvm_br(self.raw, cond_bb);
 
                             lityx_llvm_position_at_end(self.raw, exit_bb);
+                            if let Some((idx_n, prev_i)) = prev_idx_local {
+                                if let Some(old) = prev_i {
+                                    self.locals.insert(idx_n, old);
+                                } else {
+                                    self.locals.remove(&idx_n);
+                                }
+                            }
                             if let Some(old) = prev_local {
                                 self.locals.insert(var_name.clone(), old);
                             } else {
@@ -1535,6 +1650,17 @@ impl LlvmCodegen {
                     Ok((val, ety))
                 }
                 ExprKind::Binary { op, left, right } => {
+                    if *op == BinaryOp::NullCoalesce {
+                        let (lv_raw, lk) = self.emit_expr(left)?;
+                        if matches!(lk, CgType::Ptr { .. }) {
+                            let (rv_raw, rk) = self.emit_expr(right)?;
+                            let rv = self.coerce_val(rv_raw, &rk, &lk);
+                            let null_v = lityx_llvm_const_null(self.llvm_type_of(&lk));
+                            let is_null = lityx_llvm_binop_ex(self.raw, 5, lv_raw, null_v, false, true);
+                            return Ok((lityx_llvm_select(self.raw, is_null, rv, lv_raw, c"nc".as_ptr()), lk));
+                        }
+                        return Ok((lv_raw, lk));
+                    }
                     let (lv_raw, lk) = self.emit_expr(left)?;
                     let (rv_raw, rk) = self.emit_expr(right)?;
 
@@ -1582,6 +1708,7 @@ impl LlvmCodegen {
                         BinaryOp::BitXor => 13,
                         BinaryOp::Shl => 14,
                         BinaryOp::Shr => 15,
+                        BinaryOp::NullCoalesce => unreachable!(),
                     };
                     let res_kind = if matches!(
                         op,
@@ -1612,6 +1739,56 @@ impl LlvmCodegen {
                 }
                 ExprKind::Call { callee, args } => self.emit_call(callee, args),
                 ExprKind::Range { .. } => Err("Range expression only valid inside 'for' loop".to_string()),
+                ExprKind::FStr(_) => Err("f-string interpolation requires JIT/VM runtime mode".to_string()),
+                ExprKind::Tuple(_) => Err("Tuple literals require JIT/VM runtime mode".to_string()),
+                ExprKind::Lambda { .. } => Err("Closures/lambdas require JIT/VM runtime mode".to_string()),
+                ExprKind::IfExpr { cond, then_block, else_block } => {
+                    let fn_ptr = self.current_fn.ok_or("No active function for if-expression")?;
+                    let (c_raw, c_ty) = self.emit_expr(cond)?;
+                    let c_val = self.coerce_val(c_raw, &c_ty, &CgType::Bool);
+                    let id = self.next_id();
+                    let then_name = CString::new(format!("ifexpr.then.{}", id)).unwrap();
+                    let else_name = CString::new(format!("ifexpr.else.{}", id)).unwrap();
+                    let merge_name = CString::new(format!("ifexpr.merge.{}", id)).unwrap();
+                    let then_bb = lityx_llvm_append_block(self.raw, fn_ptr, then_name.as_ptr());
+                    let else_bb = lityx_llvm_append_block(self.raw, fn_ptr, else_name.as_ptr());
+                    let merge_bb = lityx_llvm_append_block(self.raw, fn_ptr, merge_name.as_ptr());
+
+                    let i64_ty = self.llvm_type_of(&CgType::i64());
+                    let res_slot = lityx_llvm_alloca_entry(self.raw, fn_ptr, i64_ty, c"ifexpr.res".as_ptr());
+                    lityx_llvm_store(self.raw, lityx_llvm_const_i64(self.raw, 0), res_slot);
+                    lityx_llvm_cond_br(self.raw, c_val, then_bb, else_bb);
+
+                    lityx_llvm_position_at_end(self.raw, then_bb);
+                    if let Some((last, rest)) = then_block.stmts.split_last() {
+                        for s in rest { self.emit_stmt(fn_ptr, s)?; }
+                        if let StmtKind::Expr(e) = &last.kind {
+                            let (v, t) = self.emit_expr(e)?;
+                            lityx_llvm_store(self.raw, self.coerce_val(v, &t, &CgType::i64()), res_slot);
+                        } else {
+                            self.emit_stmt(fn_ptr, last)?;
+                        }
+                    }
+                    lityx_llvm_br_if_unterminated(self.raw, merge_bb);
+
+                    lityx_llvm_position_at_end(self.raw, else_bb);
+                    if let Some(eb) = else_block {
+                        if let Some((last, rest)) = eb.stmts.split_last() {
+                            for s in rest { self.emit_stmt(fn_ptr, s)?; }
+                            if let StmtKind::Expr(e) = &last.kind {
+                                let (v, t) = self.emit_expr(e)?;
+                                lityx_llvm_store(self.raw, self.coerce_val(v, &t, &CgType::i64()), res_slot);
+                            } else {
+                                self.emit_stmt(fn_ptr, last)?;
+                            }
+                        }
+                    }
+                    lityx_llvm_br_if_unterminated(self.raw, merge_bb);
+
+                    lityx_llvm_position_at_end(self.raw, merge_bb);
+                    let out = lityx_llvm_load(self.raw, i64_ty, res_slot, c"ifexpr.val".as_ptr());
+                    Ok((out, CgType::i64()))
+                }
             }
         }
     }
@@ -1738,11 +1915,18 @@ impl LlvmCodegen {
         args: &[Expr],
     ) -> Result<(*mut LityxLlvmValue, CgType), String> {
         unsafe {
-            let mut call_args = Vec::with_capacity(args.len());
-            for (i, a) in args.iter().enumerate() {
-                let (av, at) = self.emit_expr(a)?;
-                let target = info.params.get(i).cloned().unwrap_or_else(|| at.clone());
-                call_args.push(self.coerce_val(av, &at, &target));
+            let total = info.params.len().max(args.len());
+            let mut call_args = Vec::with_capacity(total);
+            for i in 0..total {
+                if let Some(a) = args.get(i) {
+                    let (av, at) = self.emit_expr(a)?;
+                    let target = info.params.get(i).cloned().unwrap_or_else(|| at.clone());
+                    call_args.push(self.coerce_val(av, &at, &target));
+                } else if let Some(Some(def_expr)) = info.default_exprs.get(i) {
+                    let (av, at) = self.emit_expr(def_expr)?;
+                    let target = info.params.get(i).cloned().unwrap_or_else(|| at.clone());
+                    call_args.push(self.coerce_val(av, &at, &target));
+                }
             }
             let res = lityx_llvm_call(
                 self.raw,
@@ -2083,12 +2267,16 @@ impl LlvmCodegen {
                         vals,
                     ))
                 }
-                ("std.gfx", "fill_rect" | "draw_line" | "draw_circle") => {
+                ("std.gfx", "fill_rect" | "draw_rect" | "draw_line" | "draw_circle" | "draw_circle_outline" | "fill_triangle") => {
                     let (c_val, _) = self.emit_expr(&args[0])?;
                     let cid = lityx_llvm_extract_value(self.raw, c_val, 0, c"cid".as_ptr());
                     let mut vals = vec![cid];
                     let mut ptys = vec![CgType::u64()];
-                    let coord_count = if func_name == "draw_circle" { 3 } else { 4 };
+                    let coord_count = match func_name {
+                        "draw_circle" | "draw_circle_outline" => 3,
+                        "fill_triangle" => 6,
+                        _ => 4,
+                    };
                     for a in &args[1..1 + coord_count] {
                         let (v, t) = self.emit_expr(a)?;
                         vals.push(self.coerce_val(v, &t, &CgType::i32()));
@@ -2099,7 +2287,70 @@ impl LlvmCodegen {
                         vals.push(self.coerce_val(v, &t, &CgType::u8()));
                         ptys.push(CgType::u8());
                     }
+                    while ptys.len() < 1 + coord_count + 4 {
+                        vals.push(lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::u8()), 255, false));
+                        ptys.push(CgType::u8());
+                    }
                     Ok(self.call_rt_vals(&format!("lityx_rt_gfx_{}", func_name), &ptys, CgType::Void, vals))
+                }
+                ("std.gfx", "blit") => {
+                    let (dst, _) = self.emit_expr(&args[0])?;
+                    let (src, _) = self.emit_expr(&args[1])?;
+                    let did = lityx_llvm_extract_value(self.raw, dst, 0, c"did".as_ptr());
+                    let sid = lityx_llvm_extract_value(self.raw, src, 0, c"sid".as_ptr());
+                    let (dx, dxt) = self.emit_expr(&args[2])?;
+                    let (dy, dyt) = self.emit_expr(&args[3])?;
+                    let vals = vec![did, sid, self.coerce_val(dx, &dxt, &CgType::i32()), self.coerce_val(dy, &dyt, &CgType::i32())];
+                    Ok(self.call_rt_vals("lityx_rt_gfx_blit", &[CgType::u64(), CgType::u64(), CgType::i32(), CgType::i32()], CgType::Void, vals))
+                }
+                ("std.gfx", "blit_region") => {
+                    let (dst, _) = self.emit_expr(&args[0])?;
+                    let (src, _) = self.emit_expr(&args[1])?;
+                    let did = lityx_llvm_extract_value(self.raw, dst, 0, c"did".as_ptr());
+                    let sid = lityx_llvm_extract_value(self.raw, src, 0, c"sid".as_ptr());
+                    let mut vals = vec![did, sid];
+                    let mut ptys = vec![CgType::u64(), CgType::u64()];
+                    for a in &args[2..8] {
+                        let (v, t) = self.emit_expr(a)?;
+                        vals.push(self.coerce_val(v, &t, &CgType::i32()));
+                        ptys.push(CgType::i32());
+                    }
+                    Ok(self.call_rt_vals("lityx_rt_gfx_blit_region", &ptys, CgType::Void, vals))
+                }
+                ("std.gfx", "draw_text") => {
+                    let (c_val, _) = self.emit_expr(&args[0])?;
+                    let cid = lityx_llvm_extract_value(self.raw, c_val, 0, c"cid".as_ptr());
+                    let (x, xt) = self.emit_expr(&args[1])?;
+                    let (y, yt) = self.emit_expr(&args[2])?;
+                    let (txt, tt) = self.emit_expr(&args[3])?;
+                    let mut vals = vec![
+                        cid,
+                        self.coerce_val(x, &xt, &CgType::i32()),
+                        self.coerce_val(y, &yt, &CgType::i32()),
+                        self.coerce_val(txt, &tt, &CgType::Str),
+                    ];
+                    for a in &args[4..7] {
+                        let (v, t) = self.emit_expr(a)?;
+                        vals.push(self.coerce_val(v, &t, &CgType::u8()));
+                    }
+                    if let Some(a_expr) = args.get(7) {
+                        let (v, t) = self.emit_expr(a_expr)?;
+                        vals.push(self.coerce_val(v, &t, &CgType::u8()));
+                    } else {
+                        vals.push(lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::u8()), 255, false));
+                    }
+                    if let Some(sc_expr) = args.get(8) {
+                        let (v, t) = self.emit_expr(sc_expr)?;
+                        vals.push(self.coerce_val(v, &t, &CgType::i32()));
+                    } else {
+                        vals.push(lityx_llvm_const_i32(self.raw, 1));
+                    }
+                    Ok(self.call_rt_vals(
+                        "lityx_rt_gfx_draw_text",
+                        &[CgType::u64(), CgType::i32(), CgType::i32(), CgType::Str, CgType::u8(), CgType::u8(), CgType::u8(), CgType::u8(), CgType::i32()],
+                        CgType::Void,
+                        vals,
+                    ))
                 }
                 ("std.gfx", "save_png") => {
                     let (c_val, _) = self.emit_expr(&args[0])?;
@@ -2116,6 +2367,91 @@ impl LlvmCodegen {
                     let (c_val, _) = self.emit_expr(&args[0])?;
                     let cid = lityx_llvm_extract_value(self.raw, c_val, 0, c"cid".as_ptr());
                     Ok(self.call_rt_vals("lityx_rt_gfx_destroy", &[CgType::u64()], CgType::Void, vec![cid]))
+                }
+
+                ("std.game", "aabb_overlap") => self.call_rt("lityx_rt_game_aabb_overlap", &[CgType::f64(); 8], CgType::Bool, args),
+                ("std.game", "circle_overlap") => self.call_rt("lityx_rt_game_circle_overlap", &[CgType::f64(); 6], CgType::Bool, args),
+                ("std.game", "point_in_rect") => self.call_rt("lityx_rt_game_point_in_rect", &[CgType::f64(); 6], CgType::Bool, args),
+                ("std.game", "lerp") => self.call_rt("lityx_rt_game_lerp", &[CgType::f64(), CgType::f64(), CgType::f64()], CgType::f64(), args),
+                ("std.game", "clamp_f") => self.call_rt("lityx_rt_game_clamp_f", &[CgType::f64(), CgType::f64(), CgType::f64()], CgType::f64(), args),
+                ("std.game", "dist") => self.call_rt("lityx_rt_game_dist", &[CgType::f64(); 4], CgType::f64(), args),
+
+                ("std.net", "tcp_listen") => self.call_rt("lityx_rt_net_tcp_listen", &[CgType::Str, CgType::u16()], CgType::u64(), args),
+                ("std.net", "tcp_accept") => {
+                    let (sid, st) = self.emit_expr(&args[0])?;
+                    let tm = if let Some(te) = args.get(1) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 5000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_tcp_accept", &[CgType::u64(), CgType::i32()], CgType::u64(), vec![self.coerce_val(sid, &st, &CgType::u64()), tm]))
+                }
+                ("std.net", "tcp_connect") => {
+                    let (hv, ht) = self.emit_expr(&args[0])?;
+                    let (pv, pt) = self.emit_expr(&args[1])?;
+                    let tm = if let Some(te) = args.get(2) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 5000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_tcp_connect", &[CgType::Str, CgType::u16(), CgType::i32()], CgType::u64(), vec![self.coerce_val(hv, &ht, &CgType::Str), self.coerce_val(pv, &pt, &CgType::u16()), tm]))
+                }
+                ("std.net", "tcp_send") => self.call_rt("lityx_rt_net_tcp_send", &[CgType::u64(), CgType::Str], CgType::i64(), args),
+                ("std.net", "tcp_recv") => {
+                    let (sid, st) = self.emit_expr(&args[0])?;
+                    let mb = if let Some(me) = args.get(1) {
+                        let (mv, mt) = self.emit_expr(me)?;
+                        self.coerce_val(mv, &mt, &CgType::u64())
+                    } else {
+                        lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::u64()), 65536, false)
+                    };
+                    let tm = if let Some(te) = args.get(2) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 5000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_tcp_recv", &[CgType::u64(), CgType::u64(), CgType::i32()], CgType::Str, vec![self.coerce_val(sid, &st, &CgType::u64()), mb, tm]))
+                }
+                ("std.net", "tcp_send_msg") => self.call_rt("lityx_rt_net_tcp_send_msg", &[CgType::u64(), CgType::Str], CgType::Bool, args),
+                ("std.net", "tcp_recv_msg") => {
+                    let (sid, st) = self.emit_expr(&args[0])?;
+                    let tm = if let Some(te) = args.get(1) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 5000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_tcp_recv_msg", &[CgType::u64(), CgType::i32()], CgType::Str, vec![self.coerce_val(sid, &st, &CgType::u64()), tm]))
+                }
+                ("std.net", "tcp_close") => self.call_rt("lityx_rt_net_tcp_close", &[CgType::u64()], CgType::Void, args),
+                ("std.net", "port") => self.call_rt("lityx_rt_net_port", &[CgType::u64()], CgType::u16(), args),
+                ("std.net", "udp_bind") => self.call_rt("lityx_rt_net_udp_bind", &[CgType::Str, CgType::u16()], CgType::u64(), args),
+                ("std.net", "udp_send") => self.call_rt("lityx_rt_net_udp_send", &[CgType::u64(), CgType::Str, CgType::u16(), CgType::Str], CgType::i64(), args),
+                ("std.net", "udp_recv") => {
+                    let (sid, st) = self.emit_expr(&args[0])?;
+                    let tm = if let Some(te) = args.get(1) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 5000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_udp_recv", &[CgType::u64(), CgType::i32()], CgType::Str, vec![self.coerce_val(sid, &st, &CgType::u64()), tm]))
+                }
+                ("std.net", "udp_close") => self.call_rt("lityx_rt_net_udp_close", &[CgType::u64()], CgType::Void, args),
+                ("std.net", "resolve") => self.call_rt("lityx_rt_net_resolve", &[CgType::Str], CgType::Str, args),
+                ("std.net", "ping_tcp") => {
+                    let (hv, ht) = self.emit_expr(&args[0])?;
+                    let (pv, pt) = self.emit_expr(&args[1])?;
+                    let tm = if let Some(te) = args.get(2) {
+                        let (tv, tt) = self.emit_expr(te)?;
+                        self.coerce_val(tv, &tt, &CgType::i32())
+                    } else {
+                        lityx_llvm_const_i32(self.raw, 3000)
+                    };
+                    Ok(self.call_rt_vals("lityx_rt_net_ping_tcp", &[CgType::Str, CgType::u16(), CgType::i32()], CgType::i64(), vec![self.coerce_val(hv, &ht, &CgType::Str), self.coerce_val(pv, &pt, &CgType::u16()), tm]))
                 }
 
                 ("std.sys", "rdtsc") => self.call_rt("lityx_rt_rdtsc", &[], CgType::u64(), args),
@@ -2163,6 +2499,12 @@ impl LlvmCodegen {
                 }
                 ("std.str", "to_upper" | "to_lower" | "trim") => {
                     self.call_rt(&format!("lityx_rt_str_{}", func_name), &[CgType::Str], CgType::Str, args)
+                }
+                ("std.str", "replace") => {
+                    self.call_rt("lityx_rt_str_replace", &[CgType::Str, CgType::Str, CgType::Str], CgType::Str, args)
+                }
+                ("std.str", "repeat") => {
+                    self.call_rt("lityx_rt_str_repeat", &[CgType::Str, CgType::i64()], CgType::Str, args)
                 }
                 ("std.str", "from_int") => self.call_rt("lityx_rt_str_from_i64", &[CgType::i64()], CgType::Str, args),
                 ("std.str", "from_float") => self.call_rt("lityx_rt_str_from_f64", &[CgType::f64()], CgType::Str, args),
@@ -2286,11 +2628,112 @@ impl LlvmCodegen {
                     let mid = lityx_llvm_extract_value(self.raw, m_val, 0, c"mid".as_ptr());
                     Ok(self.call_rt_vals("lityx_rt_ai_info", &[CgType::u64()], CgType::Str, vec![mid]))
                 }
+                ("std.ai", "enable" | "deep") => {
+                    let is_deep = func_name == "deep";
+                    let (m_val, _) = self.emit_expr(&args[0])?;
+                    let mid = lityx_llvm_extract_value(self.raw, m_val, 0, c"mid".as_ptr());
+                    let deep_v = lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::Bool), if is_deep { 1 } else { 0 }, false);
+                    let mut last_res = (
+                        lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::Bool), 1, false),
+                        CgType::Bool,
+                    );
+                    for a in args.iter().skip(1) {
+                        let (pp, pl) = self.emit_str_parts(a)?;
+                        last_res = self.call_rt_vals(
+                            "lityx_rt_ai_enable_pack",
+                            &[CgType::u64(), CgType::ptr_u8(), CgType::u64(), CgType::Bool],
+                            CgType::Bool,
+                            vec![mid, pp, pl, deep_v],
+                        );
+                    }
+                    Ok(last_res)
+                }
                 ("std.ai", "free") => {
                     let (m_val, _) = self.emit_expr(&args[0])?;
                     let mid = lityx_llvm_extract_value(self.raw, m_val, 0, c"mid".as_ptr());
                     Ok(self.call_rt_vals("lityx_rt_ai_destroy", &[CgType::u64()], CgType::Void, vec![mid]))
                 }
+
+                ("std.trainer", "reset") => Ok(self.call_rt_vals("lityx_rt_ai_trainer_reset", &[], CgType::Void, vec![])),
+                ("std.trainer", "enable" | "deep") => {
+                    let is_deep = func_name == "deep";
+                    let deep_v = lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::Bool), if is_deep { 1 } else { 0 }, false);
+                    let mut last_res = (
+                        lityx_llvm_const_int(self.raw, self.llvm_type_of(&CgType::Bool), 1, false),
+                        CgType::Bool,
+                    );
+                    for a in args {
+                        let (pp, pl) = self.emit_str_parts(a)?;
+                        last_res = self.call_rt_vals(
+                            "lityx_rt_ai_trainer_enable",
+                            &[CgType::ptr_u8(), CgType::u64(), CgType::Bool],
+                            CgType::Bool,
+                            vec![pp, pl, deep_v],
+                        );
+                    }
+                    Ok(last_res)
+                }
+                ("std.trainer", "set_name") => {
+                    let (np, nl) = self.emit_str_parts(&args[0])?;
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_set_name", &[CgType::ptr_u8(), CgType::u64()], CgType::Void, vec![np, nl]))
+                }
+                ("std.trainer", "set_preset") => {
+                    let (pp, pl) = self.emit_str_parts(&args[0])?;
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_set_preset", &[CgType::ptr_u8(), CgType::u64()], CgType::Void, vec![pp, pl]))
+                }
+                ("std.trainer", "set_epochs") => {
+                    let (ep_raw, ept) = self.emit_expr(&args[0])?;
+                    let ep = self.coerce_val(ep_raw, &ept, &CgType::i64());
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_set_epochs", &[CgType::i64()], CgType::Void, vec![ep]))
+                }
+                ("std.trainer", "set_precision") => {
+                    let (pp, pl) = self.emit_str_parts(&args[0])?;
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_set_precision", &[CgType::ptr_u8(), CgType::u64()], CgType::Void, vec![pp, pl]))
+                }
+                ("std.trainer", "set_system") => {
+                    let (sp, sl) = self.emit_str_parts(&args[0])?;
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_set_system", &[CgType::ptr_u8(), CgType::u64()], CgType::Void, vec![sp, sl]))
+                }
+                ("std.trainer", "train") => {
+                    let empty_expr = Expr {
+                        kind: ExprKind::Str(String::new()),
+                        span: lityx_span::Span::default(),
+                    };
+                    let (dp, dl, op, ol) = match args.len() {
+                        0 => {
+                            let (ep, el) = self.emit_str_parts(&empty_expr)?;
+                            (ep, el, ep, el)
+                        }
+                        1 => {
+                            let is_lai = matches!(&args[0].kind, ExprKind::Str(s) if s.to_ascii_lowercase().ends_with(".lai"));
+                            if is_lai {
+                                let (ep, el) = self.emit_str_parts(&empty_expr)?;
+                                let (p, l) = self.emit_str_parts(&args[0])?;
+                                (ep, el, p, l)
+                            } else {
+                                let (p, l) = self.emit_str_parts(&args[0])?;
+                                let (ep, el) = self.emit_str_parts(&empty_expr)?;
+                                (p, l, ep, el)
+                            }
+                        }
+                        _ => {
+                            let (p0, l0) = self.emit_str_parts(&args[0])?;
+                            let (p1, l1) = self.emit_str_parts(&args[1])?;
+                            (p0, l0, p1, l1)
+                        }
+                    };
+                    Ok(self.call_rt_vals(
+                        "lityx_rt_ai_trainer_train",
+                        &[CgType::ptr_u8(), CgType::u64(), CgType::ptr_u8(), CgType::u64()],
+                        CgType::Bool,
+                        vec![dp, dl, op, ol],
+                    ))
+                }
+                ("std.trainer", "ask") => {
+                    let (pp, pl) = self.emit_str_parts(&args[0])?;
+                    Ok(self.call_rt_vals("lityx_rt_ai_trainer_ask", &[CgType::ptr_u8(), CgType::u64()], CgType::Str, vec![pp, pl]))
+                }
+                ("std.trainer", "info") => Ok(self.call_rt_vals("lityx_rt_ai_trainer_info", &[], CgType::Str, vec![])),
 
                 _ => Err(format!("Unsupported standard library call '{}.{}'", mod_path, func_name)),
             }

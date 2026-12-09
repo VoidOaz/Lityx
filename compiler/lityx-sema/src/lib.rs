@@ -1,7 +1,60 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use lityx_ast::*;
 use lityx_span::{Diagnostic, Span};
+
+const KNOWLEDGE_PACK_NAMES: &[&str] = &[
+    "aimath",
+    "ailang",
+    "aiscience",
+    "aicode",
+    "ailogic",
+    "aiturkce",
+    "aihistory",
+    "aigeo",
+    "aicompute",
+    "aihealth",
+    "aiecon",
+    "aichat",
+];
+
+fn normalize_knowledge_pack(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let stripped = trimmed
+        .strip_prefix("std.")
+        .or_else(|| trimmed.strip_prefix("std:"))
+        .unwrap_or(&trimmed);
+    if stripped == "aiall" {
+        return Some("aiall");
+    }
+    KNOWLEDGE_PACK_NAMES
+        .iter()
+        .copied()
+        .find(|&p| p == stripped)
+}
+
+fn std_leaf_to_module(name: &str) -> Option<&'static str> {
+    match name {
+        "io" => Some("std.io"),
+        "math" => Some("std.math"),
+        "mem" => Some("std.mem"),
+        "time" => Some("std.time"),
+        "hw" => Some("std.hw"),
+        "sys" => Some("std.sys"),
+        "os" => Some("std.os"),
+        "fs" => Some("std.fs"),
+        "gfx" => Some("std.gfx"),
+        "game" => Some("std.game"),
+        "net" => Some("std.net"),
+        "remote" => Some("std.remote"),
+        "json" => Some("std.json"),
+        "map" => Some("std.map"),
+        "str" => Some("std.str"),
+        "rand" => Some("std.rand"),
+        "ai" => Some("std.ai"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
@@ -25,6 +78,7 @@ pub enum Type {
     Pointer { mutable: bool, inner: Box<Type> },
     Array { size: usize, inner: Box<Type> },
     Slice { inner: Box<Type> },
+    Tuple(Vec<Type>),
     Struct(String),
     Enum(String),
     Func { params: Vec<Type>, ret: Box<Type> },
@@ -74,6 +128,9 @@ impl Type {
         {
             return (*m1 <= *m2) && i1.compatible_with(i2);
         }
+        if let (Type::Tuple(a), Type::Tuple(b)) = (self, other) {
+            return a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compatible_with(y));
+        }
         false
     }
 }
@@ -100,9 +157,12 @@ pub struct SemanticAnalyzer {
     diagnostics: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, VarSymbol>>,
     functions: HashMap<String, FuncSig>,
+    min_args: HashMap<String, usize>,
     structs: HashMap<String, StructInfo>,
     enums: HashMap<String, Vec<String>>,
     type_aliases: HashMap<String, Type>,
+    namespaces: HashMap<String, String>,
+    imported_packs: HashSet<String>,
     current_return: Option<Type>,
     in_unsafe: bool,
     in_loop: bool,
@@ -114,9 +174,12 @@ impl SemanticAnalyzer {
             diagnostics: Vec::new(),
             scopes: vec![HashMap::new()],
             functions: HashMap::new(),
+            min_args: HashMap::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
             type_aliases: HashMap::new(),
+            namespaces: HashMap::new(),
+            imported_packs: HashSet::new(),
             current_return: None,
             in_unsafe: false,
             in_loop: false,
@@ -127,29 +190,6 @@ impl SemanticAnalyzer {
 
     fn register_builtins(&mut self) {
         self.type_aliases.insert("byte".to_string(), Type::U8);
-
-        // Core std.io intrinsics available directly or via `import std.io`
-        self.functions.insert(
-            "print".to_string(),
-            FuncSig {
-                params: vec![Type::Unknown],
-                ret: Type::Void,
-            },
-        );
-        self.functions.insert(
-            "println".to_string(),
-            FuncSig {
-                params: vec![Type::Unknown],
-                ret: Type::Void,
-            },
-        );
-        self.functions.insert(
-            "eprint".to_string(),
-            FuncSig {
-                params: vec![Type::Unknown],
-                ret: Type::Void,
-            },
-        );
     }
 
     pub fn analyze(
@@ -248,12 +288,16 @@ impl SemanticAnalyzer {
                     self.enums.insert(e.name.clone(), variants);
                 }
                 TopLevelItem::Function(f) => {
-                    let params = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
+                    let min_p = f.params.iter().filter(|p| p.default_expr.is_none()).count();
+                    let params: Vec<Type> = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
                     let ret = f
                         .return_type
                         .as_ref()
                         .map(|t| self.resolve_type(t))
                         .unwrap_or(Type::Void);
+                    if min_p < params.len() {
+                        self.min_args.insert(f.name.clone(), min_p);
+                    }
                     self.functions.insert(f.name.clone(), FuncSig { params, ret });
                 }
                 TopLevelItem::ExternFunc(ef) => {
@@ -285,18 +329,22 @@ impl SemanticAnalyzer {
                     continue;
                 }
                 for m in &imp.methods {
-                    let params = m.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
+                    let min_p = m.params.iter().filter(|p| p.default_expr.is_none()).count();
+                    let params: Vec<Type> = m.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
                     let ret = m
                         .return_type
                         .as_ref()
                         .map(|t| self.resolve_type(t))
                         .unwrap_or(Type::Void);
                     let sig = FuncSig { params, ret };
+                    let qual = format!("{}::{}", imp.target_name, m.name);
+                    if min_p < sig.params.len() {
+                        self.min_args.insert(qual.clone(), min_p);
+                    }
                     if let Some(info) = self.structs.get_mut(&imp.target_name) {
                         info.methods.insert(m.name.clone(), sig.clone());
                     }
-                    self.functions
-                        .insert(format!("{}::{}", imp.target_name, m.name), sig);
+                    self.functions.insert(qual, sig);
                 }
             }
         }
@@ -356,6 +404,28 @@ impl SemanticAnalyzer {
         false
     }
 
+    fn register_trainer_namespace(&mut self, ns: &str) {
+        self.namespaces.insert(ns.to_string(), "std.trainer".to_string());
+        for (name, params, ret) in [
+            ("enable", vec![Type::Str], Type::Bool),
+            ("deep", vec![Type::Str], Type::Bool),
+            ("train", vec![Type::Str, Type::Str], Type::Bool),
+            ("set_name", vec![Type::Str], Type::Void),
+            ("set_preset", vec![Type::Str], Type::Void),
+            ("set_epochs", vec![Type::I64], Type::Void),
+            ("set_precision", vec![Type::Str], Type::Void),
+            ("set_system", vec![Type::Str], Type::Void),
+            ("ask", vec![Type::Str], Type::Str),
+            ("ask_opts", vec![Type::Str, Type::I64, Type::F64], Type::Str),
+            ("load", vec![Type::Str], Type::Bool),
+            ("info", vec![], Type::Str),
+            ("reset", vec![], Type::Void),
+        ] {
+            self.functions
+                .insert(format!("{}.{}", ns, name), FuncSig { params, ret });
+        }
+    }
+
     fn register_std_fn(
         &mut self,
         imp: &ImportDecl,
@@ -375,6 +445,26 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn register_std_fn_opt(
+        &mut self,
+        imp: &ImportDecl,
+        ns: &str,
+        name: &str,
+        params: Vec<Type>,
+        min_params: usize,
+        ret: Type,
+    ) {
+        self.register_std_fn(imp, ns, name, params, ret);
+        self.min_args.insert(format!("{}.{}", ns, name), min_params);
+        if imp
+            .symbols
+            .as_ref()
+            .is_some_and(|syms| syms.contains(&name.to_string()))
+        {
+            self.min_args.insert(name.to_string(), min_params);
+        }
+    }
+
     fn register_import(&mut self, imp: &ImportDecl) {
         let joined = imp.path.join(".");
         let ns = imp
@@ -382,11 +472,42 @@ impl SemanticAnalyzer {
             .clone()
             .unwrap_or_else(|| imp.path.last().cloned().unwrap_or_default());
 
+        if imp.symbols.is_none() {
+            if joined.starts_with("std.") {
+                self.namespaces.insert(ns.clone(), joined.clone());
+            } else if joined == "trainer" {
+                self.namespaces.insert(ns.clone(), "std.trainer".to_string());
+            }
+        }
+
         match joined.as_str() {
             "std.io" => {
                 self.register_std_fn(imp, &ns, "print", vec![Type::Unknown], Type::Void);
                 self.register_std_fn(imp, &ns, "println", vec![Type::Unknown], Type::Void);
                 self.register_std_fn(imp, &ns, "eprint", vec![Type::Unknown], Type::Void);
+                if imp.symbols.is_none() {
+                    self.functions.insert(
+                        "print".to_string(),
+                        FuncSig {
+                            params: vec![Type::Unknown],
+                            ret: Type::Void,
+                        },
+                    );
+                    self.functions.insert(
+                        "println".to_string(),
+                        FuncSig {
+                            params: vec![Type::Unknown],
+                            ret: Type::Void,
+                        },
+                    );
+                    self.functions.insert(
+                        "eprint".to_string(),
+                        FuncSig {
+                            params: vec![Type::Unknown],
+                            ret: Type::Void,
+                        },
+                    );
+                }
                 self.register_std_fn(imp, &ns, "print_int", vec![Type::I64], Type::Void);
                 self.register_std_fn(imp, &ns, "print_float", vec![Type::F64], Type::Void);
                 self.register_std_fn(imp, &ns, "read_line", vec![], Type::Str);
@@ -493,6 +614,9 @@ impl SemanticAnalyzer {
                 self.register_std_fn(imp, &ns, "now_ms", vec![], Type::U64);
                 self.register_std_fn(imp, &ns, "now_ns", vec![], Type::U64);
                 self.register_std_fn(imp, &ns, "sleep_ms", vec![Type::U64], Type::Void);
+                self.register_std_fn(imp, &ns, "unix_ms", vec![], Type::I64);
+                self.register_std_fn(imp, &ns, "unix_sec", vec![], Type::I64);
+                self.register_std_fn_opt(imp, &ns, "format_iso", vec![Type::I64], 0, Type::Str);
             }
             "std.hw" => {
                 for (name, ret) in [
@@ -530,7 +654,9 @@ impl SemanticAnalyzer {
             "std.fs" => {
                 self.register_std_fn(imp, &ns, "exists", vec![Type::Str], Type::Bool);
                 self.register_std_fn(imp, &ns, "write_text", vec![Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "append_text", vec![Type::Str, Type::Str], Type::Bool);
                 self.register_std_fn(imp, &ns, "read_text", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "read_lines", vec![Type::Str], Type::Slice { inner: Box::new(Type::Str) });
                 self.register_std_fn(
                     imp,
                     &ns,
@@ -548,6 +674,9 @@ impl SemanticAnalyzer {
                 self.register_std_fn(imp, &ns, "mkdir", vec![Type::Str], Type::Bool);
                 self.register_std_fn(imp, &ns, "remove", vec![Type::Str], Type::Bool);
                 self.register_std_fn(imp, &ns, "file_size", vec![Type::Str], Type::U64);
+                self.register_std_fn(imp, &ns, "list_dir", vec![Type::Str], Type::Slice { inner: Box::new(Type::Str) });
+                self.register_std_fn(imp, &ns, "is_dir", vec![Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "copy_file", vec![Type::Str, Type::Str], Type::Bool);
             }
             "std.gfx" => {
                 let canvas_ty = Type::Struct("Canvas".to_string());
@@ -563,14 +692,15 @@ impl SemanticAnalyzer {
                     },
                 );
                 self.register_std_fn(imp, &ns, "create", vec![Type::U32, Type::U32], canvas_ty.clone());
-                self.register_std_fn(
+                self.register_std_fn_opt(
                     imp,
                     &ns,
                     "clear",
                     vec![canvas_ty.clone(), Type::U8, Type::U8, Type::U8, Type::U8],
+                    4,
                     Type::Void,
                 );
-                self.register_std_fn(
+                self.register_std_fn_opt(
                     imp,
                     &ns,
                     "set_pixel",
@@ -583,6 +713,7 @@ impl SemanticAnalyzer {
                         Type::U8,
                         Type::U8,
                     ],
+                    6,
                     Type::Void,
                 );
                 self.register_std_fn(
@@ -592,7 +723,7 @@ impl SemanticAnalyzer {
                     vec![canvas_ty.clone(), Type::I32, Type::I32],
                     Type::U32,
                 );
-                self.register_std_fn(
+                self.register_std_fn_opt(
                     imp,
                     &ns,
                     "fill_rect",
@@ -607,9 +738,28 @@ impl SemanticAnalyzer {
                         Type::U8,
                         Type::U8,
                     ],
+                    8,
                     Type::Void,
                 );
-                self.register_std_fn(
+                self.register_std_fn_opt(
+                    imp,
+                    &ns,
+                    "draw_rect",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    8,
+                    Type::Void,
+                );
+                self.register_std_fn_opt(
                     imp,
                     &ns,
                     "draw_line",
@@ -624,9 +774,10 @@ impl SemanticAnalyzer {
                         Type::U8,
                         Type::U8,
                     ],
+                    8,
                     Type::Void,
                 );
-                self.register_std_fn(
+                self.register_std_fn_opt(
                     imp,
                     &ns,
                     "draw_circle",
@@ -640,8 +791,88 @@ impl SemanticAnalyzer {
                         Type::U8,
                         Type::U8,
                     ],
+                    7,
                     Type::Void,
                 );
+                self.register_std_fn_opt(
+                    imp,
+                    &ns,
+                    "draw_circle_outline",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    7,
+                    Type::Void,
+                );
+                self.register_std_fn_opt(
+                    imp,
+                    &ns,
+                    "fill_triangle",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                    ],
+                    10,
+                    Type::Void,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "blit",
+                    vec![canvas_ty.clone(), canvas_ty.clone(), Type::I32, Type::I32],
+                    Type::Void,
+                );
+                self.register_std_fn(
+                    imp,
+                    &ns,
+                    "blit_region",
+                    vec![
+                        canvas_ty.clone(),
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                        Type::I32,
+                    ],
+                    Type::Void,
+                );
+                self.register_std_fn_opt(
+                    imp,
+                    &ns,
+                    "draw_text",
+                    vec![
+                        canvas_ty.clone(),
+                        Type::I32,
+                        Type::I32,
+                        Type::Str,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::U8,
+                        Type::I32,
+                    ],
+                    7,
+                    Type::Void,
+                );
+                self.register_std_fn(imp, &ns, "to_ansi", vec![canvas_ty.clone()], Type::Str);
                 self.register_std_fn(
                     imp,
                     &ns,
@@ -650,6 +881,147 @@ impl SemanticAnalyzer {
                     Type::Bool,
                 );
                 self.register_std_fn(imp, &ns, "destroy", vec![canvas_ty], Type::Void);
+            }
+            "std.game" => {
+                let win_ty = Type::Struct("Window".to_string());
+                let vec2_ty = Type::Struct("Vec2".to_string());
+                let rect_ty = Type::Struct("Rect".to_string());
+                let canvas_ty = Type::Struct("Canvas".to_string());
+                self.structs.insert(
+                    "Window".to_string(),
+                    StructInfo {
+                        fields: vec![
+                            ("id".to_string(), Type::U64),
+                            ("width".to_string(), Type::U32),
+                            ("height".to_string(), Type::U32),
+                        ],
+                        methods: HashMap::new(),
+                    },
+                );
+                let mut vec2_methods = HashMap::new();
+                vec2_methods.insert("new".to_string(), FuncSig { params: vec![Type::F64, Type::F64], ret: vec2_ty.clone() });
+                vec2_methods.insert("add".to_string(), FuncSig { params: vec![vec2_ty.clone(), vec2_ty.clone()], ret: vec2_ty.clone() });
+                vec2_methods.insert("sub".to_string(), FuncSig { params: vec![vec2_ty.clone(), vec2_ty.clone()], ret: vec2_ty.clone() });
+                vec2_methods.insert("scale".to_string(), FuncSig { params: vec![vec2_ty.clone(), Type::F64], ret: vec2_ty.clone() });
+                vec2_methods.insert("len".to_string(), FuncSig { params: vec![vec2_ty.clone()], ret: Type::F64 });
+                self.structs.insert(
+                    "Vec2".to_string(),
+                    StructInfo {
+                        fields: vec![("x".to_string(), Type::F64), ("y".to_string(), Type::F64)],
+                        methods: vec2_methods,
+                    },
+                );
+                self.functions.insert("Vec2::new".to_string(), FuncSig { params: vec![Type::F64, Type::F64], ret: vec2_ty.clone() });
+
+                let mut rect_methods = HashMap::new();
+                rect_methods.insert("new".to_string(), FuncSig { params: vec![Type::F64, Type::F64, Type::F64, Type::F64], ret: rect_ty.clone() });
+                rect_methods.insert("overlaps".to_string(), FuncSig { params: vec![rect_ty.clone(), rect_ty.clone()], ret: Type::Bool });
+                rect_methods.insert("contains".to_string(), FuncSig { params: vec![rect_ty.clone(), Type::F64, Type::F64], ret: Type::Bool });
+                self.structs.insert(
+                    "Rect".to_string(),
+                    StructInfo {
+                        fields: vec![
+                            ("x".to_string(), Type::F64),
+                            ("y".to_string(), Type::F64),
+                            ("w".to_string(), Type::F64),
+                            ("h".to_string(), Type::F64),
+                        ],
+                        methods: rect_methods,
+                    },
+                );
+                self.functions.insert("Rect::new".to_string(), FuncSig { params: vec![Type::F64, Type::F64, Type::F64, Type::F64], ret: rect_ty });
+
+                self.register_std_fn_opt(imp, &ns, "create_window", vec![Type::Str, Type::I32, Type::I32, Type::I32], 3, win_ty.clone());
+                self.register_std_fn_opt(imp, &ns, "open_live", vec![win_ty.clone(), Type::I32], 1, Type::Str);
+                self.register_std_fn(imp, &ns, "is_open", vec![win_ty.clone()], Type::Bool);
+                self.register_std_fn(imp, &ns, "close", vec![win_ty.clone()], Type::Void);
+                self.register_std_fn_opt(imp, &ns, "clear", vec![win_ty.clone(), Type::U8, Type::U8, Type::U8, Type::U8], 4, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "fill_rect", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 8, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "draw_rect", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 8, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "draw_circle", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 7, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "draw_circle_outline", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 7, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "draw_line", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 8, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "fill_triangle", vec![win_ty.clone(), Type::I32, Type::I32, Type::I32, Type::I32, Type::I32, Type::I32, Type::U8, Type::U8, Type::U8, Type::U8], 10, Type::Void);
+                self.register_std_fn_opt(imp, &ns, "draw_text", vec![win_ty.clone(), Type::I32, Type::I32, Type::Str, Type::U8, Type::U8, Type::U8, Type::U8, Type::I32], 7, Type::Void);
+                self.register_std_fn(imp, &ns, "blit", vec![win_ty.clone(), canvas_ty.clone(), Type::I32, Type::I32], Type::Void);
+                self.register_std_fn(imp, &ns, "blit_region", vec![win_ty.clone(), canvas_ty, Type::I32, Type::I32, Type::I32, Type::I32, Type::I32, Type::I32], Type::Void);
+                self.register_std_fn(imp, &ns, "present", vec![win_ty.clone()], Type::Void);
+                self.register_std_fn(imp, &ns, "fps", vec![win_ty.clone()], Type::F64);
+                self.register_std_fn(imp, &ns, "dt", vec![win_ty.clone()], Type::F64);
+                self.register_std_fn(imp, &ns, "key_down", vec![win_ty.clone(), Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "inject_key", vec![win_ty.clone(), Type::Str, Type::Bool], Type::Void);
+                self.register_std_fn(imp, &ns, "mouse_x", vec![win_ty.clone()], Type::I64);
+                self.register_std_fn(imp, &ns, "mouse_y", vec![win_ty.clone()], Type::I64);
+                self.register_std_fn(imp, &ns, "mouse_down", vec![win_ty.clone()], Type::Bool);
+                self.register_std_fn(imp, &ns, "save_frame", vec![win_ty.clone(), Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "render_ansi", vec![win_ty], Type::Str);
+                self.register_std_fn(imp, &ns, "aabb_overlap", vec![Type::F64; 8], Type::Bool);
+                self.register_std_fn(imp, &ns, "circle_overlap", vec![Type::F64; 6], Type::Bool);
+                self.register_std_fn(imp, &ns, "point_in_rect", vec![Type::F64; 6], Type::Bool);
+                self.register_std_fn(imp, &ns, "lerp", vec![Type::F64, Type::F64, Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "clamp_f", vec![Type::F64, Type::F64, Type::F64], Type::F64);
+                self.register_std_fn(imp, &ns, "dist", vec![Type::F64, Type::F64, Type::F64, Type::F64], Type::F64);
+            }
+            "std.net" => {
+                self.register_std_fn(imp, &ns, "tcp_listen", vec![Type::Str, Type::I32], Type::I64);
+                self.register_std_fn_opt(imp, &ns, "tcp_accept", vec![Type::I64, Type::I32], 1, Type::I64);
+                self.register_std_fn_opt(imp, &ns, "tcp_connect", vec![Type::Str, Type::I32, Type::I32], 2, Type::I64);
+                self.register_std_fn(imp, &ns, "tcp_send", vec![Type::I64, Type::Str], Type::I64);
+                self.register_std_fn_opt(imp, &ns, "tcp_recv", vec![Type::I64, Type::I32, Type::I32], 1, Type::Str);
+                self.register_std_fn(imp, &ns, "tcp_send_msg", vec![Type::I64, Type::Str], Type::Bool);
+                self.register_std_fn_opt(imp, &ns, "tcp_recv_msg", vec![Type::I64, Type::I32], 1, Type::Str);
+                self.register_std_fn(imp, &ns, "tcp_close", vec![Type::I64], Type::Bool);
+                self.register_std_fn(imp, &ns, "port", vec![Type::I64], Type::I32);
+                self.register_std_fn(imp, &ns, "udp_bind", vec![Type::Str, Type::I32], Type::I64);
+                self.register_std_fn(imp, &ns, "udp_send", vec![Type::I64, Type::Str, Type::I32, Type::Str], Type::I64);
+                self.register_std_fn_opt(imp, &ns, "udp_recv", vec![Type::I64, Type::I32], 1, Type::Str);
+                self.register_std_fn(imp, &ns, "udp_last_peer", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "udp_close", vec![Type::I64], Type::Bool);
+                self.register_std_fn(imp, &ns, "http_get", vec![Type::Str], Type::Str);
+                self.register_std_fn_opt(imp, &ns, "http_post", vec![Type::Str, Type::Str, Type::Str], 2, Type::Str);
+                self.register_std_fn(imp, &ns, "http_status", vec![], Type::I32);
+                self.register_std_fn(imp, &ns, "resolve", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "local_ip", vec![], Type::Str);
+                self.register_std_fn_opt(imp, &ns, "ping_tcp", vec![Type::Str, Type::I32, Type::I32], 2, Type::F64);
+            }
+            "std.remote" => {
+                self.register_std_fn(imp, &ns, "serve", vec![Type::Str, Type::I32, Type::Str], Type::I64);
+                self.register_std_fn(imp, &ns, "port", vec![Type::I64], Type::I32);
+                self.register_std_fn(imp, &ns, "allow_action", vec![Type::I64, Type::Str, Type::Unknown], Type::Bool);
+                self.register_std_fn(imp, &ns, "allow_command", vec![Type::I64, Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "set_file_root", vec![Type::I64, Type::Str], Type::Bool);
+                self.register_std_fn_opt(imp, &ns, "poll", vec![Type::I64, Type::I32], 1, Type::I64);
+                self.register_std_fn(imp, &ns, "stop", vec![Type::I64], Type::Bool);
+                self.register_std_fn_opt(imp, &ns, "connect", vec![Type::Str, Type::I32, Type::Str, Type::I32], 3, Type::Unknown);
+                self.register_std_fn(imp, &ns, "ping", vec![Type::Unknown], Type::Bool);
+                self.register_std_fn(imp, &ns, "sys_info", vec![Type::Unknown], Type::Str);
+                self.register_std_fn_opt(imp, &ns, "call", vec![Type::Unknown, Type::Str, Type::Str], 2, Type::Str);
+                self.register_std_fn_opt(imp, &ns, "exec", vec![Type::Unknown, Type::Str, Type::Str], 2, Type::Str);
+                self.register_std_fn(imp, &ns, "send_file", vec![Type::Unknown, Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "recv_file", vec![Type::Unknown, Type::Str, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "last_ok", vec![], Type::Bool);
+                self.register_std_fn(imp, &ns, "last_error", vec![], Type::Str);
+                self.register_std_fn(imp, &ns, "close", vec![Type::Unknown], Type::Void);
+            }
+            "std.json" => {
+                self.register_std_fn(imp, &ns, "parse", vec![Type::Str], Type::Unknown);
+                self.register_std_fn(imp, &ns, "stringify", vec![Type::Unknown], Type::Str);
+                self.register_std_fn(imp, &ns, "pretty", vec![Type::Unknown], Type::Str);
+                self.register_std_fn(imp, &ns, "get", vec![Type::Unknown, Type::Str], Type::Unknown);
+                self.register_std_fn(imp, &ns, "has", vec![Type::Unknown, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "set", vec![Type::Unknown, Type::Str, Type::Unknown], Type::Unknown);
+                self.register_std_fn(imp, &ns, "keys", vec![Type::Unknown], Type::Slice { inner: Box::new(Type::Str) });
+            }
+            "std.map" => {
+                self.register_std_fn(imp, &ns, "create", vec![], Type::Unknown);
+                self.register_std_fn(imp, &ns, "set", vec![Type::Unknown, Type::Str, Type::Unknown], Type::Unknown);
+                self.register_std_fn_opt(imp, &ns, "get", vec![Type::Unknown, Type::Str, Type::Unknown], 2, Type::Unknown);
+                self.register_std_fn(imp, &ns, "has", vec![Type::Unknown, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "remove", vec![Type::Unknown, Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "keys", vec![Type::Unknown], Type::Slice { inner: Box::new(Type::Str) });
+                self.register_std_fn(imp, &ns, "values", vec![Type::Unknown], Type::Slice { inner: Box::new(Type::Unknown) });
+                self.register_std_fn(imp, &ns, "len", vec![Type::Unknown], Type::I64);
+                self.register_std_fn(imp, &ns, "clear", vec![Type::Unknown], Type::Void);
             }
             "std.sys" => {
                 self.register_std_fn(imp, &ns, "rdtsc", vec![], Type::U64);
@@ -677,6 +1049,12 @@ impl SemanticAnalyzer {
                 self.register_std_fn(imp, &ns, "to_upper", vec![Type::Str], Type::Str);
                 self.register_std_fn(imp, &ns, "to_lower", vec![Type::Str], Type::Str);
                 self.register_std_fn(imp, &ns, "trim", vec![Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "replace", vec![Type::Str, Type::Str, Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "split", vec![Type::Str, Type::Str], Type::Slice { inner: Box::new(Type::Str) });
+                self.register_std_fn(imp, &ns, "join", vec![Type::Slice { inner: Box::new(Type::Str) }, Type::Str], Type::Str);
+                self.register_std_fn(imp, &ns, "repeat", vec![Type::Str, Type::I64], Type::Str);
+                self.register_std_fn_opt(imp, &ns, "pad_left", vec![Type::Str, Type::I64, Type::Str], 2, Type::Str);
+                self.register_std_fn(imp, &ns, "char_at", vec![Type::Str, Type::I64], Type::Str);
                 self.register_std_fn(imp, &ns, "from_int", vec![Type::I64], Type::Str);
                 self.register_std_fn(imp, &ns, "from_float", vec![Type::F64], Type::Str);
                 self.register_std_fn(imp, &ns, "to_int", vec![Type::Str], Type::I64);
@@ -708,9 +1086,30 @@ impl SemanticAnalyzer {
                 self.register_std_fn(imp, &ns, "ask", vec![model_ty.clone(), Type::Str], Type::Str);
                 self.register_std_fn(imp, &ns, "ask_opts", vec![model_ty.clone(), Type::Str, Type::I64, Type::F64], Type::Str);
                 self.register_std_fn(imp, &ns, "info", vec![model_ty.clone()], Type::Str);
+                self.register_std_fn(imp, &ns, "enable", vec![model_ty.clone(), Type::Str], Type::Bool);
+                self.register_std_fn(imp, &ns, "deep", vec![model_ty.clone(), Type::Str], Type::Bool);
                 self.register_std_fn(imp, &ns, "free", vec![model_ty], Type::Void);
+                self.register_trainer_namespace("trainer");
             }
-            _ => {}
+            "std.trainer" | "trainer" => {
+                self.register_trainer_namespace(&ns);
+            }
+            _ => {
+                if let Some(pack) = normalize_knowledge_pack(&joined) {
+                    if pack == "aiall" {
+                        for &pk in KNOWLEDGE_PACK_NAMES {
+                            self.imported_packs.insert(pk.to_string());
+                        }
+                        self.imported_packs.insert("aiall".to_string());
+                    } else {
+                        self.imported_packs.insert(pack.to_string());
+                    }
+                    self.define_var(ns, Type::Str, false, imp.span);
+                    if !self.namespaces.contains_key("trainer") {
+                        self.register_trainer_namespace("trainer");
+                    }
+                }
+            }
         }
     }
 
@@ -797,6 +1196,9 @@ impl SemanticAnalyzer {
         self.current_return = Some(ret);
 
         for p in &func.params {
+            if let Some(def) = &p.default_expr {
+                self.check_expr(def);
+            }
             let p_ty = self.resolve_type(&p.ty);
             self.define_var(p.name.clone(), p_ty, false, p.span);
         }
@@ -853,6 +1255,26 @@ impl SemanticAnalyzer {
                     init_ty
                 };
                 self.define_var(name.clone(), final_ty, *mutable, stmt.span);
+            }
+            StmtKind::LetTuple { names, init } => {
+                let init_ty = self.check_expr(init);
+                let elem_tys = match init_ty {
+                    Type::Tuple(v) => Some(v),
+                    _ => None,
+                };
+                for (idx, (name, ty, span)) in names.iter().enumerate() {
+                    let inferred = elem_tys
+                        .as_ref()
+                        .and_then(|v| v.get(idx))
+                        .cloned()
+                        .unwrap_or(Type::Unknown);
+                    let final_ty = if let Some(t) = ty {
+                        self.resolve_type(t)
+                    } else {
+                        inferred
+                    };
+                    self.define_var(name.clone(), final_ty, false, *span);
+                }
             }
             StmtKind::Assign { target, value, .. } => {
                 if let Some(root_name) = Self::root_ident_name(target) {
@@ -936,6 +1358,7 @@ impl SemanticAnalyzer {
                 self.in_loop = prev;
             }
             StmtKind::For {
+                index_name,
                 var_name,
                 iterable,
                 body,
@@ -946,6 +1369,9 @@ impl SemanticAnalyzer {
                     _ => Type::I64,
                 };
                 self.push_scope();
+                if let Some(idx_name) = index_name {
+                    self.define_var(idx_name.clone(), Type::I64, false, stmt.span);
+                }
                 self.define_var(var_name.clone(), elem_ty, false, stmt.span);
                 let prev = self.in_loop;
                 self.in_loop = true;
@@ -1012,20 +1438,33 @@ impl SemanticAnalyzer {
         }
     }
 
-    fn validate_call_args(&mut self, sig: &FuncSig, args: &[Expr], arg_tys: &[Type], span: Span, skip_self: bool) {
+    fn validate_call_args_ex(&mut self, sig: &FuncSig, sig_key: Option<&str>, args: &[Expr], arg_tys: &[Type], span: Span, skip_self: bool) {
         let expected_params = if skip_self && !sig.params.is_empty() {
             &sig.params[1..]
         } else {
             &sig.params[..]
         };
-        if expected_params.len() != arg_tys.len() {
+        let min_len = sig_key
+            .and_then(|k| self.min_args.get(k).copied())
+            .map(|m| if skip_self { m.saturating_sub(1) } else { m })
+            .unwrap_or(expected_params.len());
+        if arg_tys.len() < min_len || arg_tys.len() > expected_params.len() {
             self.diagnostics.push(Diagnostic::error(
                 "E0216",
-                format!(
-                    "Expected {} argument(s), found {}",
-                    expected_params.len(),
-                    arg_tys.len()
-                ),
+                if min_len == expected_params.len() {
+                    format!(
+                        "Expected {} argument(s), found {}",
+                        expected_params.len(),
+                        arg_tys.len()
+                    )
+                } else {
+                    format!(
+                        "Expected {}..={} argument(s), found {}",
+                        min_len,
+                        expected_params.len(),
+                        arg_tys.len()
+                    )
+                },
                 span,
             ));
             return;
@@ -1051,6 +1490,14 @@ impl SemanticAnalyzer {
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Char(_) => Type::Char,
             ExprKind::Str(_) => Type::Str,
+            ExprKind::FStr(parts) => {
+                for p in parts {
+                    if let FStrPart::Expr(e) = p {
+                        self.check_expr(e);
+                    }
+                }
+                Type::Str
+            }
             ExprKind::Null => Type::NullPtr,
             ExprKind::SelfExpr => self
                 .lookup_var("self")
@@ -1059,14 +1506,10 @@ impl SemanticAnalyzer {
             ExprKind::Ident(name) => {
                 if let Some(sym) = self.lookup_var(name) {
                     sym.ty.clone()
-                } else if self.functions.contains_key(name) {
+                } else if self.functions.contains_key(name) || self.namespaces.contains_key(name) {
                     Type::Unknown
                 } else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E0208",
-                        format!("Undefined identifier '{}'", name),
-                        expr.span,
-                    ));
+                    self.emit_missing_ident_or_import(name, expr.span, false);
                     Type::Unknown
                 }
             }
@@ -1085,6 +1528,17 @@ impl SemanticAnalyzer {
                         ));
                         return Type::Enum(type_name.clone());
                     }
+                    if type_name == "Instant" && !self.structs.contains_key("Instant") {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E0219",
+                                format!("Missing required import 'std.time' for 'Instant::{}'", member),
+                                expr.span,
+                            )
+                            .with_hint("Add `import std.time` at the top of the file"),
+                        );
+                        return Type::Unknown;
+                    }
                     let qualified = format!("{}::{}", type_name, member);
                     if let Some(sig) = self.functions.get(&qualified) {
                         return sig.ret.clone();
@@ -1097,10 +1551,66 @@ impl SemanticAnalyzer {
                 }
                 Type::Unknown
             }
+            ExprKind::Tuple(elems) => {
+                let tys = elems.iter().map(|e| self.check_expr(e)).collect();
+                Type::Tuple(tys)
+            }
+            ExprKind::Lambda { params, return_type, body } => {
+                self.push_scope();
+                let mut p_tys = Vec::new();
+                for p in params {
+                    if let Some(def) = &p.default_expr {
+                        self.check_expr(def);
+                    }
+                    let pt = p.ty.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Type::Unknown);
+                    p_tys.push(pt.clone());
+                    self.define_var(p.name.clone(), pt, true, p.span);
+                }
+                let prev_ret = self.current_return.take();
+                let ret_ty = return_type.as_ref().map(|t| self.resolve_type(t));
+                if let Some(ref rt) = ret_ty {
+                    self.current_return = Some(rt.clone());
+                }
+                let inferred_ret = match body {
+                    LambdaBody::Block(b) => {
+                        self.check_block(b);
+                        ret_ty.unwrap_or(Type::Unknown)
+                    }
+                    LambdaBody::Expr(e) => self.check_expr(e),
+                };
+                self.current_return = prev_ret;
+                self.pop_scope();
+                Type::Func {
+                    params: p_tys,
+                    ret: Box::new(inferred_ret),
+                }
+            }
+            ExprKind::IfExpr { cond, then_block, else_block } => {
+                let cond_ty = self.check_expr(cond);
+                if !matches!(cond_ty, Type::Bool | Type::Unknown) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0206",
+                        "`if` condition must evaluate to `bool`",
+                        cond.span,
+                    ));
+                }
+                self.check_block(then_block);
+                if let Some(eb) = else_block {
+                    self.check_block(eb);
+                }
+                Type::Unknown
+            }
             ExprKind::Binary { op, left, right } => {
                 let lt = self.check_expr(left);
                 let rt = self.check_expr(right);
                 match op {
+                    BinaryOp::NullCoalesce => {
+                        if matches!(lt, Type::NullPtr | Type::Unknown) {
+                            rt
+                        } else {
+                            lt
+                        }
+                    }
                     BinaryOp::Eq
                     | BinaryOp::Ne
                     | BinaryOp::Lt
@@ -1166,26 +1676,81 @@ impl SemanticAnalyzer {
                 }
             }
             ExprKind::Call { callee, args } => {
+                let mut skip_arg_check = false;
+                if let ExprKind::Field { object, field } = &callee.kind {
+                    if let ExprKind::Ident(mod_name) = &object.kind {
+                        let ns_mod = self.namespaces.get(mod_name).cloned();
+                        if ns_mod.as_deref() == Some("std.trainer")
+                            && (field == "enable" || field == "deep")
+                        {
+                            skip_arg_check = true;
+                            if args.is_empty() {
+                                self.diagnostics.push(Diagnostic::error(
+                                    "E0216",
+                                    format!("trainer.{} expects at least 1 knowledge pack argument", field),
+                                    expr.span,
+                                ));
+                            }
+                            for a in args {
+                                self.check_pack_arg(a, &format!("{}.{}", mod_name, field));
+                            }
+                            return Type::Bool;
+                        }
+                        if ns_mod.as_deref() == Some("std.ai")
+                            && (field == "enable" || field == "deep")
+                        {
+                            skip_arg_check = true;
+                            if args.len() < 2 {
+                                self.diagnostics.push(Diagnostic::error(
+                                    "E0216",
+                                    format!("ai.{} expects (model, pack) arguments", field),
+                                    expr.span,
+                                ));
+                            }
+                            if let Some(first) = args.first() {
+                                self.check_expr(first);
+                            }
+                            for a in args.iter().skip(1) {
+                                self.check_pack_arg(a, &format!("{}.{}", mod_name, field));
+                            }
+                            return Type::Bool;
+                        }
+                    }
+                }
+                let _ = skip_arg_check;
                 let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(a)).collect();
                 match &callee.kind {
                     ExprKind::Ident(name) => {
                         if let Some(sig) = self.functions.get(name).cloned() {
                             if !matches!(name.as_str(), "print" | "println" | "eprint") {
-                                self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                                self.validate_call_args_ex(&sig, Some(name.as_str()), args, &arg_tys, expr.span, false);
                             }
                             return sig.ret;
                         }
-                        self.diagnostics.push(Diagnostic::error(
-                            "E0208",
-                            format!("Undefined function '{}'", name),
-                            callee.span,
-                        ));
+                        if let Some(sym) = self.lookup_var(name).cloned() {
+                            return match sym.ty {
+                                Type::Func { ret, .. } => *ret,
+                                _ => Type::Unknown,
+                            };
+                        }
+                        self.emit_missing_ident_or_import(name, callee.span, true);
                         Type::Unknown
                     }
                     ExprKind::Path(segments) if segments.len() == 2 => {
+                        if segments[0] == "Instant" && !self.structs.contains_key("Instant") {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "E0219",
+                                    format!("Missing required import 'std.time' for 'Instant::{}'", segments[1]),
+                                    expr.span,
+                                )
+                                .with_hint("Add `import std.time` at the top of the file"),
+                            );
+                            return Type::Unknown;
+                        }
                         let qualified = format!("{}::{}", segments[0], segments[1]);
                         if let Some(sig) = self.functions.get(&qualified).cloned() {
-                            self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                            self.validate_call_args_ex(&sig, Some(qualified.as_str()), args, &arg_tys, expr.span, false);
                             return sig.ret;
                         }
                         if let Some(sig) = self
@@ -1194,7 +1759,7 @@ impl SemanticAnalyzer {
                             .and_then(|info| info.methods.get(&segments[1]))
                             .cloned()
                         {
-                            self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                            self.validate_call_args_ex(&sig, Some(qualified.as_str()), args, &arg_tys, expr.span, false);
                             return sig.ret;
                         }
                         Type::Unknown
@@ -1203,14 +1768,34 @@ impl SemanticAnalyzer {
                         if let ExprKind::Ident(mod_name) = &object.kind {
                             let qualified = format!("{}.{}", mod_name, field);
                             if let Some(sig) = self.functions.get(&qualified).cloned() {
+                                if self.namespaces.get(mod_name).map(String::as_str) == Some("std.trainer")
+                                    && field == "train"
+                                {
+                                    if args.len() > 2 {
+                                        self.diagnostics.push(Diagnostic::error(
+                                            "E0216",
+                                            format!("trainer.train expects 0..2 arguments, found {}", args.len()),
+                                            expr.span,
+                                        ));
+                                    }
+                                    return sig.ret;
+                                }
                                 if !matches!(field.as_str(), "print" | "println" | "eprint") {
-                                    self.validate_call_args(&sig, args, &arg_tys, expr.span, false);
+                                    self.validate_call_args_ex(&sig, Some(qualified.as_str()), args, &arg_tys, expr.span, false);
                                 }
                                 return sig.ret;
                             }
+                            if let Some(ns_mod) = self.namespaces.get(mod_name).cloned() {
+                                self.diagnostics.push(Diagnostic::error(
+                                    "E0215",
+                                    format!("Module '{}' has no member '{}'", ns_mod, field),
+                                    expr.span,
+                                ));
+                                return Type::Unknown;
+                            }
                         }
                         let obj_ty = self.check_expr(object);
-                        let s_name = match obj_ty {
+                        let s_name = match obj_ty.clone() {
                             Type::Struct(n) => Some(n),
                             Type::Pointer { inner, .. } => match *inner {
                                 Type::Struct(n) => Some(n),
@@ -1225,11 +1810,17 @@ impl SemanticAnalyzer {
                                 .and_then(|info| info.methods.get(field))
                                 .cloned()
                             {
-                                self.validate_call_args(&sig, args, &arg_tys, expr.span, true);
+                                let mkey = format!("{}::{}", name, field);
+                                self.validate_call_args_ex(&sig, Some(mkey.as_str()), args, &arg_tys, expr.span, true);
                                 return sig.ret;
                             }
                         }
-                        Type::Unknown
+                        match field.as_str() {
+                            "len" => Type::I64,
+                            "contains" | "starts_with" | "ends_with" | "has" | "is_empty" => Type::Bool,
+                            "join" | "trim" | "to_upper" | "to_lower" | "replace" | "slice" => Type::Str,
+                            _ => Type::Unknown,
+                        }
                     }
                     _ => Type::Unknown,
                 }
@@ -1242,6 +1833,13 @@ impl SemanticAnalyzer {
                     }
                 }
                 let obj_ty = self.check_expr(object);
+                if let Type::Tuple(elems) = &obj_ty {
+                    if let Ok(idx) = field.parse::<usize>() {
+                        if let Some(t) = elems.get(idx) {
+                            return t.clone();
+                        }
+                    }
+                }
                 let s_name = match obj_ty {
                     Type::Struct(n) => Some(n),
                     Type::Pointer { inner, .. } => match *inner {
@@ -1352,6 +1950,112 @@ impl SemanticAnalyzer {
             }
         }
     }
+
+    fn emit_missing_ident_or_import(&mut self, name: &str, span: Span, is_call: bool) {
+        if matches!(name, "print" | "println" | "eprint") {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0219",
+                    format!("Missing required import 'std.io' for '{}(...)'", name),
+                    span,
+                )
+                .with_hint("Add `import std.io` at the top of the file"),
+            );
+            return;
+        }
+        if name == "trainer" {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0219",
+                    "Missing required import for 'trainer'",
+                    span,
+                )
+                .with_hint("Add `import std.ai` or an AI knowledge pack like `import std:aimath`"),
+            );
+            return;
+        }
+        if let Some(pack) = normalize_knowledge_pack(name) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0219",
+                    format!("Missing required import for AI knowledge pack '{}'", pack),
+                    span,
+                )
+                .with_hint(format!("Add `import std:{}` or `import {}`", pack, pack)),
+            );
+            return;
+        }
+        if let Some(std_mod) = std_leaf_to_module(name) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0219",
+                    format!("Missing required import '{}' to use '{}'", std_mod, name),
+                    span,
+                )
+                .with_hint(format!("Add `import {}` at the top of the file", std_mod)),
+            );
+            return;
+        }
+        self.diagnostics.push(Diagnostic::error(
+            "E0208",
+            if is_call {
+                format!("Undefined function '{}'", name)
+            } else {
+                format!("Undefined identifier '{}'", name)
+            },
+            span,
+        ));
+    }
+
+    fn check_pack_arg(&mut self, arg: &Expr, method_name: &str) {
+        match &arg.kind {
+            ExprKind::Ident(name) => {
+                if let Some(pack) = normalize_knowledge_pack(name) {
+                    if !self.imported_packs.contains(pack) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E0219",
+                                format!(
+                                    "Missing required import for AI knowledge pack '{}' used in '{}'",
+                                    pack, method_name
+                                ),
+                                arg.span,
+                            )
+                            .with_hint(format!("Add `import std:{}` or `import {}`", pack, pack)),
+                        );
+                        return;
+                    }
+                }
+                self.check_expr(arg);
+            }
+            ExprKind::Str(s) => {
+                if let Some(pack) = normalize_knowledge_pack(s) {
+                    if !self.imported_packs.contains(pack) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E0219",
+                                format!(
+                                    "Missing required import for AI knowledge pack '{}' used in '{}'",
+                                    pack, method_name
+                                ),
+                                arg.span,
+                            )
+                            .with_hint(format!("Add `import std:{}` or `import {}`", pack, pack)),
+                        );
+                    }
+                } else {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E0219",
+                        format!("Unknown AI knowledge pack '{}' passed to '{}'", s, method_name),
+                        arg.span,
+                    ));
+                }
+            }
+            _ => {
+                self.check_expr(arg);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1458,6 +2162,60 @@ func main() -> i32 {
         assert!(SemanticAnalyzer::new()
             .analyze(&module, Some(Path::new("/proj/core/modules/maintest.lx")), Some(root))
             .is_err());
+    }
+
+    #[test]
+    fn enforces_context_required_imports() {
+        // 1. Pure code without stdlib needs NO imports
+        let pure_src = r#"
+package app.pure
+func add(a: i64, b: i64) -> i64 { return a + b }
+func main() -> i32 { return cast<i32>(add(20, 22) - 42) }
+"#;
+        let t1 = Lexer::new(pure_src).tokenize().unwrap();
+        let m1 = Parser::new(t1).parse_module().unwrap();
+        assert!(SemanticAnalyzer::new().analyze(&m1, None, None).is_ok());
+
+        // 2. Calling println without import std.io MUST fail
+        let missing_io = r#"
+package app.bad
+func main() -> i32 {
+    println("missing import")
+    return 0
+}
+"#;
+        let t2 = Lexer::new(missing_io).tokenize().unwrap();
+        let m2 = Parser::new(t2).parse_module().unwrap();
+        assert!(SemanticAnalyzer::new().analyze(&m2, None, None).is_err());
+
+        // 3. Using knowledge pack + trainer with `import std:aimath` & command syntax MUST pass
+        let trainer_src = r#"
+package app.train
+import std:aimath
+
+func main() -> i32 {
+    trainer.enable(aimath)
+    trainer.deep aimath
+    trainer.train("veriler.jsonl")
+    return 0
+}
+"#;
+        let t3 = Lexer::new(trainer_src).tokenize().unwrap();
+        let m3 = Parser::new(t3).parse_module().unwrap();
+        assert!(SemanticAnalyzer::new().analyze(&m3, None, None).is_ok());
+
+        // 4. Using trainer.enable(aimath) without importing aimath MUST fail
+        let missing_pack = r#"
+package app.badpack
+import std.ai
+func main() -> i32 {
+    trainer.enable(aimath)
+    return 0
+}
+"#;
+        let t4 = Lexer::new(missing_pack).tokenize().unwrap();
+        let m4 = Parser::new(t4).parse_module().unwrap();
+        assert!(SemanticAnalyzer::new().analyze(&m4, None, None).is_err());
     }
 }
 

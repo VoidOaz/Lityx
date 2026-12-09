@@ -5,6 +5,7 @@ const lityxCli = require('./cli/lityx-cli');
 
 const DIAGNOSTIC_SOURCE = 'lityx';
 
+const KNOWLEDGE_PACKS = lityxCli.KNOWLEDGE_PACKS || {};
 const STD_MODULES = Object.keys(lityxCli.STDLIB_DOCS);
 
 const ATTRIBUTE_ITEMS = [
@@ -56,8 +57,16 @@ function collectImportMap(mod) {
   if (!mod || !mod.imports) return map;
   for (const imp of mod.imports) {
     const joined = imp.path.join('.');
-    const ns = imp.alias || imp.path[imp.path.length - 1];
+    const leaf = imp.path[imp.path.length - 1];
+    const ns = imp.alias || leaf;
     map.set(ns, joined);
+    const normPack = lityxCli.normalizeKnowledgePackName ? lityxCli.normalizeKnowledgePackName(joined) : null;
+    if (joined === 'std.ai' || joined === 'ai' || normPack) {
+      if (!map.has('trainer')) map.set('trainer', 'std.trainer');
+    }
+    if (joined === 'trainer' || joined === 'std.trainer') {
+      map.set(ns, 'std.trainer');
+    }
   }
   return map;
 }
@@ -165,14 +174,39 @@ class LityxCompletionItemProvider {
       return items;
     }
 
-    // 2. Import path completion: `import std.` or `import `
-    const impMatch = linePrefix.match(/^\s*(?:import|from)\s+([A-Za-z0-9_.]*)$/);
+    // 2. Import path completion: `import std.`, `import std:`, or `import `
+    const impMatch = linePrefix.match(/^\s*(?:import|from)\s+([A-Za-z0-9_.:]*)$/);
     if (impMatch) {
+      const typed = impMatch[1];
+      const hasStdColon = typed.startsWith('std:');
+      const hasStdDot = typed.startsWith('std.');
       for (const m of STD_MODULES) {
-        const label = m.startsWith('std.') && impMatch[1].startsWith('std.') ? m.slice(4) : m;
+        if (hasStdColon) continue;
+        const label = m.startsWith('std.') && hasStdDot ? m.slice(4) : m;
         const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Module);
         item.detail = `Lityx Standard Library (${m})`;
         items.push(item);
+      }
+      for (const [pk, info] of Object.entries(KNOWLEDGE_PACKS)) {
+        const desc = typeof info === 'string' ? info : (info.desc || '');
+        const title = typeof info === 'string' ? pk : (info.title || pk);
+        const label = (hasStdColon || hasStdDot) ? pk : `std:${pk}`;
+        const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Module);
+        item.detail = `LAI Knowledge Pack — ${title}`;
+        item.documentation = desc;
+        items.push(item);
+        if (!hasStdColon && !hasStdDot) {
+          const shortItem = new vscode.CompletionItem(pk, vscode.CompletionItemKind.Module);
+          shortItem.detail = `LAI Knowledge Pack (std:${pk})`;
+          shortItem.documentation = desc;
+          items.push(shortItem);
+        }
+      }
+      if (!hasStdDot) {
+        const allLabel = hasStdColon ? 'aiall' : 'std:aiall';
+        const allItem = new vscode.CompletionItem(allLabel, vscode.CompletionItemKind.Module);
+        allItem.detail = 'LAI Meta-Pack — Enables all built-in AI knowledge libraries';
+        items.push(allItem);
       }
       return items;
     }
@@ -183,12 +217,15 @@ class LityxCompletionItemProvider {
       parsedMod = new lityxCli.Parser(lityxCli.tokenize(document.getText())).parseModule();
     } catch {}
 
-    // 3. Namespace member completion: `io.`, `math.`, `gfx.`, etc.
+    // 3. Namespace member completion: `io.`, `math.`, `gfx.`, `trainer.`, etc.
     const dotMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/);
     if (dotMatch) {
       const ns = dotMatch[1];
       const impMap = collectImportMap(parsedMod);
-      const modPath = impMap.get(ns) || (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
+      const mapped = impMap.get(ns);
+      const modPath = mapped && lityxCli.STDLIB_DOCS[mapped]
+        ? mapped
+        : (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
       if (modPath && lityxCli.STDLIB_DOCS[modPath]) {
         for (const [name, info] of Object.entries(lityxCli.STDLIB_DOCS[modPath])) {
           const isConst = name === name.toUpperCase();
@@ -213,6 +250,14 @@ class LityxCompletionItemProvider {
       if (typeName === 'Instant') {
         const item = new vscode.CompletionItem('now', vscode.CompletionItemKind.Method);
         item.detail = 'func now() -> Instant';
+        items.push(item);
+      } else if (typeName === 'Vec2') {
+        const item = new vscode.CompletionItem('new', vscode.CompletionItemKind.Method);
+        item.detail = 'func new(x: f64, y: f64) -> Vec2';
+        items.push(item);
+      } else if (typeName === 'Rect') {
+        const item = new vscode.CompletionItem('new', vscode.CompletionItemKind.Method);
+        item.detail = 'func new(x: f64, y: f64, w: f64, h: f64) -> Rect';
         items.push(item);
       }
       if (parsedMod) {
@@ -241,7 +286,7 @@ class LityxCompletionItemProvider {
     for (const fn of ['print', 'println', 'eprint']) {
       const info = lityxCli.STDLIB_DOCS['std.io'][fn];
       const item = new vscode.CompletionItem(fn, vscode.CompletionItemKind.Function);
-      item.detail = info.sig;
+      item.detail = `${info.sig} (requires import std.io)`;
       item.documentation = info.doc;
       items.push(item);
     }
@@ -280,7 +325,10 @@ class LityxHoverProvider {
     if (word.includes('.')) {
       const [ns, member] = word.split('.');
       const impMap = collectImportMap(parsedMod);
-      const modPath = impMap.get(ns) || (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
+      const mapped = impMap.get(ns);
+      const modPath = mapped && lityxCli.STDLIB_DOCS[mapped]
+        ? mapped
+        : (STD_MODULES.includes(`std.${ns}`) ? `std.${ns}` : null);
       if (modPath && lityxCli.STDLIB_DOCS[modPath] && lityxCli.STDLIB_DOCS[modPath][member]) {
         const info = lityxCli.STDLIB_DOCS[modPath][member];
         const md = new vscode.MarkdownString();
@@ -290,11 +338,21 @@ class LityxHoverProvider {
       }
     }
 
+    if (KNOWLEDGE_PACKS[word]) {
+      const info = KNOWLEDGE_PACKS[word];
+      const desc = typeof info === 'string' ? info : (info.desc || '');
+      const title = typeof info === 'string' ? word : (info.title || word);
+      const md = new vscode.MarkdownString();
+      md.appendCodeblock(`import std:${word}`, 'lityx');
+      md.appendMarkdown(`\n**${title}** — ${desc}`);
+      return new vscode.Hover(md, wordRange);
+    }
+
     if (lityxCli.STDLIB_DOCS['std.io'][word]) {
       const info = lityxCli.STDLIB_DOCS['std.io'][word];
       const md = new vscode.MarkdownString();
       md.appendCodeblock(info.sig, 'lityx');
-      md.appendMarkdown(`\n${info.doc}`);
+      md.appendMarkdown(`\n${info.doc} *(requires ` + '`import std.io`' + `)*`);
       return new vscode.Hover(md, wordRange);
     }
 
