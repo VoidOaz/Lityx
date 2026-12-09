@@ -954,8 +954,30 @@ function createRuntimeEnv(baseDir, deps) {
     },
     json: {
       parse: (s) => JSON.parse(String(s)),
-      stringify: (v) => JSON.stringify(v),
-      pretty: (v) => JSON.stringify(v, null, 2),
+      stringify: (v) => {
+        const toPlain = (x) => {
+          if (x instanceof Map) {
+            const o = {};
+            for (const [k, val] of x.entries()) o[k] = toPlain(val);
+            return o;
+          }
+          if (Array.isArray(x)) return x.map(toPlain);
+          return x;
+        };
+        return JSON.stringify(toPlain(v));
+      },
+      pretty: (v) => {
+        const toPlain = (x) => {
+          if (x instanceof Map) {
+            const o = {};
+            for (const [k, val] of x.entries()) o[k] = toPlain(val);
+            return o;
+          }
+          if (Array.isArray(x)) return x.map(toPlain);
+          return x;
+        };
+        return JSON.stringify(toPlain(v), null, 2);
+      },
       get: (obj, key) => (obj instanceof Map ? obj.get(String(key)) : (obj && obj[String(key)] !== undefined ? obj[String(key)] : null)),
       has: (obj, key) => (obj instanceof Map ? obj.has(String(key)) : Boolean(obj && Object.prototype.hasOwnProperty.call(obj, String(key)))),
       set: (obj, key, val) => { if (obj instanceof Map) obj.set(String(key), val); else if (obj && typeof obj === 'object') obj[String(key)] = val; return obj; },

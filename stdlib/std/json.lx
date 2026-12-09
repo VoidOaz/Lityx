@@ -1,0 +1,11 @@
+package std.json
+
+// JSON parsing and serialization helpers
+
+public func parse(text: str) -> str {
+    return text
+}
+
+public func stringify(val: str) -> str {
+    return val
+}

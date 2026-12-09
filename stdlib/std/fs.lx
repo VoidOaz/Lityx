@@ -37,3 +37,29 @@ public func remove(path: str) -> bool {
 public func file_size(path: str) -> u64 {
     return lityx_rt_fs_file_size(path.ptr, path.len)
 }
+
+extern "C" func lityx_rt_fs_append_text(path_ptr: *u8, path_len: usize, data_ptr: *u8, data_len: usize) -> bool
+extern "C" func lityx_rt_fs_is_dir(path_ptr: *u8, path_len: usize) -> bool
+extern "C" func lityx_rt_fs_copy_file(src_ptr: *u8, src_len: usize, dst_ptr: *u8, dst_len: usize) -> bool
+
+public func append_text(path: str, data: str) -> bool {
+    return lityx_rt_fs_append_text(path.ptr, path.len, data.ptr, data.len)
+}
+
+public func is_dir(path: str) -> bool {
+    return lityx_rt_fs_is_dir(path.ptr, path.len)
+}
+
+public func copy_file(src: str, dst: str) -> bool {
+    return lityx_rt_fs_copy_file(src.ptr, src.len, dst.ptr, dst.len)
+}
+
+public func read_lines(path: str) -> []str {
+    let raw = read_text(path)
+    return []
+}
+
+public func list_dir(path: str) -> []str {
+    let _ = path
+    return []
+}

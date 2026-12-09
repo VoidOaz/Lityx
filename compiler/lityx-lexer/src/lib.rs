@@ -160,7 +160,7 @@ impl<'a> Lexer<'a> {
 
     pub fn tokenize(mut self) -> Result<Vec<Token>, Vec<Diagnostic>> {
         let mut tokens = Vec::with_capacity(self.src.len() / 5 + 16);
-        let mut paren_depth: usize = 0;
+        let mut delim_stack: Vec<u8> = Vec::new();
 
         while !self.is_eof() {
             let b = self.peek();
@@ -171,8 +171,9 @@ impl<'a> Lexer<'a> {
                 b'\n' => {
                     let span = self.point_span();
                     self.advance();
-                    // Suppress redundant or in-delimiter newlines
-                    if paren_depth == 0
+                    // Suppress newlines inside (...) or [...], but preserve them inside { ... } blocks
+                    let in_paren_or_bracket = matches!(delim_stack.last().copied(), Some(b'(') | Some(b'['));
+                    if !in_paren_or_bracket
                         && !matches!(
                             tokens.last().map(|t: &Token| &t.kind),
                             None | Some(TokenKind::Newline) | Some(TokenKind::LBrace)
@@ -215,7 +216,7 @@ impl<'a> Lexer<'a> {
                     tokens.push(self.lex_ident_or_keyword());
                 }
                 _ => {
-                    let tok = self.lex_operator_or_punct(&mut paren_depth);
+                    let tok = self.lex_operator_or_punct(&mut delim_stack);
                     tokens.push(tok);
                 }
             }
@@ -731,7 +732,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_operator_or_punct(&mut self, paren_depth: &mut usize) -> Token {
+    fn lex_operator_or_punct(&mut self, delim_stack: &mut Vec<u8>) -> Token {
         let start = self.pos;
         let line = self.line;
         let col = self.col;
@@ -740,23 +741,35 @@ impl<'a> Lexer<'a> {
 
         let kind = match (b, next) {
             (b'(', _) => {
-                *paren_depth += 1;
+                delim_stack.push(b'(');
                 TokenKind::LParen
             }
             (b')', _) => {
-                *paren_depth = paren_depth.saturating_sub(1);
+                if delim_stack.last().copied() == Some(b'(') {
+                    delim_stack.pop();
+                }
                 TokenKind::RParen
             }
             (b'[', _) => {
-                *paren_depth += 1;
+                delim_stack.push(b'[');
                 TokenKind::LBracket
             }
             (b']', _) => {
-                *paren_depth = paren_depth.saturating_sub(1);
+                if delim_stack.last().copied() == Some(b'[') {
+                    delim_stack.pop();
+                }
                 TokenKind::RBracket
             }
-            (b'{', _) => TokenKind::LBrace,
-            (b'}', _) => TokenKind::RBrace,
+            (b'{', _) => {
+                delim_stack.push(b'{');
+                TokenKind::LBrace
+            }
+            (b'}', _) => {
+                if delim_stack.last().copied() == Some(b'{') {
+                    delim_stack.pop();
+                }
+                TokenKind::RBrace
+            }
             (b',', _) => TokenKind::Comma,
             (b':', b':') => {
                 self.advance();

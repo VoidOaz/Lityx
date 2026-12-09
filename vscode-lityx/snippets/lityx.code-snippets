@@ -91,5 +91,56 @@
       "trainer.train(\"${2:veriler.jsonl}\")"
     ],
     "description": "Train a Lityx AI model using built-in knowledge libraries (aimath, ailang, aiscience, etc.)"
+  },
+  "2D Game Loop": {
+    "prefix": "game2d",
+    "body": [
+      "import std.io",
+      "import std.game",
+      "",
+      "let win = game.create_window(\"${1:Lityx 2D}\", ${2:320}, ${3:180}, 60)",
+      "game.clear(win, 15, 23, 42, 255)",
+      "game.fill_rect(win, 40, 40, 64, 64, 56, 189, 248, 255)",
+      "game.draw_text(win, 20, 12, \"${4:Merhaba Lityx!}\", 248, 250, 252, 255, 2)",
+      "game.present(win)",
+      "game.save_frame(win, \"${5:frame.png}\")",
+      "game.close(win)"
+    ],
+    "description": "Create a 2D game window, draw shapes and text, present frame, and save PNG"
+  },
+  "TCP Network Message": {
+    "prefix": "tcpnet",
+    "body": [
+      "import std.io",
+      "import std.net",
+      "",
+      "let srv = net.tcp_listen(\"127.0.0.1\", 0)",
+      "let port = net.port(srv)",
+      "let cli = net.tcp_connect(\"127.0.0.1\", port, 2000)",
+      "let peer = net.tcp_accept(srv, 2000)",
+      "net.tcp_send_msg(cli, \"${1:Merhaba Ag!}\")",
+      "println(net.tcp_recv_msg(peer, 2000))",
+      "net.tcp_close(peer)",
+      "net.tcp_close(cli)",
+      "net.tcp_close(srv)"
+    ],
+    "description": "Create framed TCP listener and client messaging"
+  },
+  "Authenticated Remote RPC": {
+    "prefix": "remote",
+    "body": [
+      "import std.io",
+      "import std.remote",
+      "",
+      "let srv = remote.serve(\"127.0.0.1\", ${1:9200}, \"${2:strong-shared-secret}\")",
+      "remote.allow_action(srv, \"${3:echo}\", |payload| f\"ok: {payload}\")",
+      "remote.poll(srv, 10)"
+    ],
+    "description": "Start an HMAC-SHA256 authenticated remote RPC server"
+  },
+  "Lambda Closure": {
+    "prefix": "lambda",
+    "body": ["|${1:x}| ${2:x * 2}"],
+    "description": "Create a concise closure expression"
   }
 }

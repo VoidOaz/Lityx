@@ -1,0 +1,41 @@
+package game_2d_demo
+
+import std.io
+import std.gfx
+import std.game
+
+// Lityx 2D Game Demo: window, sprite canvas, shapes, Turkish bitmap text,
+// simulated input, AABB collision, and PNG export.
+
+let win = game.create_window("Lityx 2D Demo", 320, 180, 60)
+let sprite = gfx.create(24, 24)
+gfx.clear(sprite, 0, 0, 0, 0)
+gfx.fill_rect(sprite, 2, 2, 20, 20, 56, 189, 248, 255)
+gfx.draw_rect(sprite, 0, 0, 24, 24, 248, 250, 252, 255)
+gfx.fill_triangle(sprite, 12, 4, 20, 18, 4, 18, 250, 204, 21, 255)
+
+var player = Vec2::new(48.0, 78.0)
+let goal_box = Rect::new(220.0, 74.0, 32.0, 32.0)
+
+// Simulate keyboard press and step frame
+game.inject_key(win, "Right", true)
+if game.key_down(win, "Right") {
+    player.x = player.x + 176.0
+}
+
+let moved_box = Rect::new(player.x, player.y, 24.0, 24.0)
+let hit = moved_box.overlaps(goal_box)
+
+game.clear(win, 15, 23, 42, 255)
+game.fill_rect(win, 220, 74, 32, 32, 34, 197, 94, 255)
+game.draw_circle(win, 160, 90, 18, 244, 63, 94, 255)
+game.draw_line(win, 16, 150, 304, 150, 100, 116, 139, 255)
+game.blit(win, sprite, cast<i32>(player.x), cast<i32>(player.y))
+game.draw_text(win, 16, 14, "LITYX 2D: ÇĞİÖŞÜ", 248, 250, 252, 255, 2)
+game.present(win)
+
+let saved = game.save_frame(win, "/tmp/lityx_game_demo.png")
+println(f"player=({player.x}, {player.y}) collision={hit} saved={saved}")
+
+gfx.destroy(sprite)
+game.close(win)

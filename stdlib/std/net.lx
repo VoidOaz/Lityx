@@ -1,0 +1,79 @@
+package std.net
+
+// TCP, UDP, HTTP/HTTPS, DNS, and network diagnostics
+
+extern "C" func lityx_rt_net_tcp_listen(host: str, port: u16) -> u64
+extern "C" func lityx_rt_net_tcp_accept(srv_id: u64, timeout_ms: i32) -> u64
+extern "C" func lityx_rt_net_tcp_connect(host: str, port: u16, timeout_ms: i32) -> u64
+extern "C" func lityx_rt_net_tcp_send(sock_id: u64, data: str) -> i64
+extern "C" func lityx_rt_net_tcp_recv(sock_id: u64, max_bytes: usize, timeout_ms: i32) -> str
+extern "C" func lityx_rt_net_tcp_send_msg(sock_id: u64, msg: str) -> bool
+extern "C" func lityx_rt_net_tcp_recv_msg(sock_id: u64, timeout_ms: i32) -> str
+extern "C" func lityx_rt_net_tcp_close(id: u64) -> void
+extern "C" func lityx_rt_net_port(id: u64) -> u16
+extern "C" func lityx_rt_net_udp_bind(host: str, port: u16) -> u64
+extern "C" func lityx_rt_net_udp_send(sock_id: u64, host: str, port: u16, data: str) -> i64
+extern "C" func lityx_rt_net_udp_recv(sock_id: u64, timeout_ms: i32) -> str
+extern "C" func lityx_rt_net_udp_close(id: u64) -> void
+extern "C" func lityx_rt_net_resolve(hostname: str) -> str
+extern "C" func lityx_rt_net_ping_tcp(host: str, port: u16, timeout_ms: i32) -> i64
+
+public func tcp_listen(host: str, port: u16) -> u64 {
+    return lityx_rt_net_tcp_listen(host, port)
+}
+
+public func tcp_accept(srv: u64, timeout_ms: i32 = 0) -> u64 {
+    return lityx_rt_net_tcp_accept(srv, timeout_ms)
+}
+
+public func tcp_connect(host: str, port: u16, timeout_ms: i32 = 5000) -> u64 {
+    return lityx_rt_net_tcp_connect(host, port, timeout_ms)
+}
+
+public func tcp_send(sock: u64, data: str) -> i64 {
+    return lityx_rt_net_tcp_send(sock, data)
+}
+
+public func tcp_recv(sock: u64, max_bytes: usize = 65536, timeout_ms: i32 = 5000) -> str {
+    return lityx_rt_net_tcp_recv(sock, max_bytes, timeout_ms)
+}
+
+public func tcp_send_msg(sock: u64, msg: str) -> bool {
+    return lityx_rt_net_tcp_send_msg(sock, msg)
+}
+
+public func tcp_recv_msg(sock: u64, timeout_ms: i32 = 5000) -> str {
+    return lityx_rt_net_tcp_recv_msg(sock, timeout_ms)
+}
+
+public func tcp_close(id: u64) -> void {
+    lityx_rt_net_tcp_close(id)
+}
+
+public func port(id: u64) -> u16 {
+    return lityx_rt_net_port(id)
+}
+
+public func udp_bind(host: str, port: u16) -> u64 {
+    return lityx_rt_net_udp_bind(host, port)
+}
+
+public func udp_send(sock: u64, host: str, port: u16, data: str) -> i64 {
+    return lityx_rt_net_udp_send(sock, host, port, data)
+}
+
+public func udp_recv(sock: u64, timeout_ms: i32 = 5000) -> str {
+    return lityx_rt_net_udp_recv(sock, timeout_ms)
+}
+
+public func udp_close(sock: u64) -> void {
+    lityx_rt_net_udp_close(sock)
+}
+
+public func resolve(hostname: str) -> str {
+    return lityx_rt_net_resolve(hostname)
+}
+
+public func ping_tcp(host: str, port: u16, timeout_ms: i32 = 2000) -> i64 {
+    return lityx_rt_net_ping_tcp(host, port, timeout_ms)
+}

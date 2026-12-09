@@ -36,3 +36,19 @@ impl Instant {
         return cast<f64>(diff) / 1000000.0
     }
 }
+
+extern "C" func lityx_rt_unix_ms() -> u64
+extern "C" func lityx_rt_unix_sec() -> u64
+extern "C" func lityx_rt_format_iso(ms: u64) -> str
+
+public func unix_ms() -> u64 {
+    return lityx_rt_unix_ms()
+}
+
+public func unix_sec() -> u64 {
+    return lityx_rt_unix_sec()
+}
+
+public func format_iso(ms: u64 = 0) -> str {
+    return lityx_rt_format_iso(ms)
+}

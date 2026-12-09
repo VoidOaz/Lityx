@@ -1,0 +1,95 @@
+package std.game
+
+import std.gfx
+
+// 2D game window, loop timing, sprites, input, live browser viewer, and collision math
+
+public struct Window {
+    id: u64
+    width: u32
+    height: u32
+    canvas_id: u64
+}
+
+public struct Vec2 {
+    x: f64
+    y: f64
+}
+
+public struct Rect {
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+extern "C" func lityx_rt_game_aabb_overlap(x1: f64, y1: f64, w1: f64, h1: f64, x2: f64, y2: f64, w2: f64, h2: f64) -> bool
+extern "C" func lityx_rt_game_circle_overlap(x1: f64, y1: f64, r1: f64, x2: f64, y2: f64, r2: f64) -> bool
+extern "C" func lityx_rt_game_point_in_rect(px: f64, py: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> bool
+extern "C" func lityx_rt_game_lerp(a: f64, b: f64, t: f64) -> f64
+extern "C" func lityx_rt_game_clamp_f(x: f64, lo: f64, hi: f64) -> f64
+extern "C" func lityx_rt_game_dist(x1: f64, y1: f64, x2: f64, y2: f64) -> f64
+
+impl Vec2 {
+    public func new(x: f64, y: f64) -> Vec2 {
+        return Vec2 { x: x, y: y }
+    }
+
+    public func add(self: *Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x + other.x, y: self.y + other.y }
+    }
+
+    public func sub(self: *Vec2, other: Vec2) -> Vec2 {
+        return Vec2 { x: self.x - other.x, y: self.y - other.y }
+    }
+
+    public func scale(self: *Vec2, factor: f64) -> Vec2 {
+        return Vec2 { x: self.x * factor, y: self.y * factor }
+    }
+
+    public func dot(self: *Vec2, other: Vec2) -> f64 {
+        return self.x * other.x + self.y * other.y
+    }
+
+    public func dist(self: *Vec2, other: Vec2) -> f64 {
+        return lityx_rt_game_dist(self.x, self.y, other.x, other.y)
+    }
+}
+
+impl Rect {
+    public func new(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        return Rect { x: x, y: y, w: w, h: h }
+    }
+
+    public func overlaps(self: *Rect, other: Rect) -> bool {
+        return lityx_rt_game_aabb_overlap(self.x, self.y, self.w, self.h, other.x, other.y, other.w, other.h)
+    }
+
+    public func contains(self: *Rect, px: f64, py: f64) -> bool {
+        return lityx_rt_game_point_in_rect(px, py, self.x, self.y, self.w, self.h)
+    }
+}
+
+public func aabb_overlap(x1: f64, y1: f64, w1: f64, h1: f64, x2: f64, y2: f64, w2: f64, h2: f64) -> bool {
+    return lityx_rt_game_aabb_overlap(x1, y1, w1, h1, x2, y2, w2, h2)
+}
+
+public func circle_overlap(x1: f64, y1: f64, r1: f64, x2: f64, y2: f64, r2: f64) -> bool {
+    return lityx_rt_game_circle_overlap(x1, y1, r1, x2, y2, r2)
+}
+
+public func point_in_rect(px: f64, py: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> bool {
+    return lityx_rt_game_point_in_rect(px, py, rx, ry, rw, rh)
+}
+
+public func lerp(a: f64, b: f64, t: f64) -> f64 {
+    return lityx_rt_game_lerp(a, b, t)
+}
+
+public func clamp_f(x: f64, lo: f64, hi: f64) -> f64 {
+    return lityx_rt_game_clamp_f(x, lo, hi)
+}
+
+public func dist(x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    return lityx_rt_game_dist(x1, y1, x2, y2)
+}

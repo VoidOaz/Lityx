@@ -1,0 +1,7 @@
+package std.map
+
+// Dynamic associative map helpers
+
+public struct LityxMap {
+    id: u64
+}

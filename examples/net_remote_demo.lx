@@ -1,0 +1,66 @@
+package net_remote_demo
+
+import std.io
+import std.net
+import std.remote
+import std.json
+import std.map
+import std.str
+
+// Daily language features + TCP framed messaging + HMAC-SHA256 remote server & client
+
+func format_score(name: str, bonus: i64 = 10) -> str {
+    return f"{name.trim().to_upper()} (+{bonus})"
+}
+
+let nums = [1, 2, 3, 4, 5, 6]
+let evens = nums.filter(|n| n % 2 == 0).map(|n| n * 10)
+let summary = evens.join("-")
+let pair = ("Lityx", evens.len())
+let (lang_name, count) = pair
+let tag = if count >= 3 { "hazir" } else { "eksik" }
+let opt_label = null ?? format_score(lang_name)
+println(f"Daily features: {opt_label}, tag={tag}, evens=[{summary}]")
+
+for idx, val in evens {
+    if idx == 0 {
+        println(f"First even*10 at idx={idx}: {val}")
+    }
+}
+
+let cfg = map.create()
+map.set(cfg, "status", "ok")
+let cfg_json = json.stringify(cfg)
+println(f"JSON: {cfg_json}")
+
+// Framed TCP loopback message
+let srv = net.tcp_listen("127.0.0.1", 0)
+let tcp_port = net.port(srv)
+let cli = net.tcp_connect("127.0.0.1", tcp_port, 2000)
+let peer = net.tcp_accept(srv, 2000)
+net.tcp_send_msg(cli, "Merhaba Bilgisayarlar Arası Ağ!")
+let received = net.tcp_recv_msg(peer, 2000)
+println(f"TCP msg: {received}")
+net.tcp_close(peer)
+net.tcp_close(cli)
+net.tcp_close(srv)
+
+// Authorized HMAC-SHA256 remote server + client ping & signed sys_info check
+let secret = "lityx-super-secret-2026"
+let rsrv = remote.serve("127.0.0.1", 0, secret)
+let r_port = remote.port(rsrv)
+remote.allow_action(rsrv, "topla", |payload| {
+    let parsed = json.parse(payload)
+    let a = json.get(parsed, "a")
+    let b = json.get(parsed, "b")
+    return f"sonuc={a + b}"
+})
+
+let rcli = remote.connect("127.0.0.1", r_port, secret, 2000)
+let ok_ping = remote.ping(rcli)
+let info_json = remote.sys_info(rcli)
+let host_name = json.get(json.parse(info_json), "hostname")
+println(f"Remote ping={ok_ping} ok={remote.last_ok()} host={host_name}")
+
+remote.close(rcli)
+remote.stop(rsrv)

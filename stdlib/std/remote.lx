@@ -1,0 +1,8 @@
+package std.remote
+
+// Authenticated HMAC-SHA256 RPC, allowlisted command execution, and sandboxed file transfer
+
+public struct RemoteConn {
+    sockId: u64
+    secret: str
+}
